@@ -1,0 +1,9 @@
+opencv-python>=4.9
+mediapipe>=0.10.14
+numpy>=1.26
+matplotlib>=3.8
+onnxruntime>=1.18
+# Only for export_onnx.py
+torch>=2.2
+torchvision>=0.17
+onnx>=1.16

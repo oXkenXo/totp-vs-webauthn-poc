@@ -51,6 +51,26 @@
             </button>
             <p id="passkey-register-status" class="mt-2 text-xs text-gray-400"></p>
         </div>
+
+        <div class="rounded-lg border bg-white p-6 shadow-sm md:col-span-2">
+            <h2 class="mb-1 font-semibold text-gray-700">Biometrik Periokular (riset)</h2>
+            <p class="mb-4 text-sm text-gray-500">Login dengan area sekitar mata lewat webcam biasa + PIN. Kunci privat dibuat ulang setiap login dan tidak pernah disimpan.</p>
+            @if ($periocular)
+                <p class="mb-3 text-sm text-green-600">
+                    Terdaftar &middot; {{ $periocular->conditionsDescription() }}
+                    &middot; terakhir dipakai {{ $periocular->last_used_at?->diffForHumans() ?? 'belum pernah' }}
+                </p>
+                <div class="flex flex-wrap gap-3">
+                    <a href="{{ route('periocular.register') }}" class="rounded border border-red-700 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50">Daftar ulang</a>
+                    <form method="POST" action="{{ route('periocular.destroy') }}" onsubmit="return confirm('Hapus biometrik periokular?')">
+                        @csrf @method('DELETE')
+                        <button class="rounded px-4 py-1.5 text-sm text-red-600 hover:underline">Hapus</button>
+                    </form>
+                </div>
+            @else
+                <a href="{{ route('periocular.register') }}" class="inline-block rounded bg-red-700 px-4 py-1.5 text-sm text-white hover:bg-red-800">Daftarkan Biometrik Periokular</a>
+            @endif
+        </div>
     </div>
 
     <div class="mt-6 rounded-lg border bg-white p-6 shadow-sm">

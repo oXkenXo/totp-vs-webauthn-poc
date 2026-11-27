@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laragear\WebAuthn\Contracts\WebAuthnAuthenticatable;
@@ -23,6 +24,11 @@ class User extends Authenticatable implements WebAuthnAuthenticatable
     public function authLogs(): HasMany
     {
         return $this->hasMany(AuthLog::class);
+    }
+
+    public function periocularCredential(): HasOne
+    {
+        return $this->hasOne(PeriocularCredential::class);
     }
 
     /**

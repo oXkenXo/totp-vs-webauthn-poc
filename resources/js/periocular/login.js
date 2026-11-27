@@ -1,0 +1,129 @@
+// Login page: get challenge + helper data -> camera -> blink challenge -> eye crops -> features ->
+// recover the secret with the helper data -> key from secret + PIN -> sign -> server verifies.
+// When no signature can be produced, the reason is still reported so it is logged for the research.
+// A success with many bit errors means a condition the templates barely cover (another room, light
+// from another side): that condition is then learned as an extra template for next time.
+
+import { PERIOCULAR_CONFIG } from './config.js';
+import { EyeCamera, PeriocularError, captureEyeCrops, runLivenessChallenge, waitForFace } from './camera.js';
+import { createFeatureExtractor } from './features.js';
+import { addTemplate, reproduce, templateDigest } from './fuzzy-extractor.js';
+import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
+import { postJson } from './api.js';
+
+const root = document.getElementById('periocular-login');
+const form = document.getElementById('periocular-form');
+const statusEl = document.getElementById('periocular-status');
+const button = document.getElementById('periocular-start');
+const camera = new EyeCamera(document.getElementById('periocular-video'), document.getElementById('periocular-overlay'));
+const setStatus = (text) => (statusEl.textContent = text);
+
+async function reportFailure(reason) {
+    await postJson(root.dataset.verifyUrl, { failure: reason }).catch(() => {});
+}
+
+/** Locks the unlocked secret with this login's bits and stores it, signed with the periocular key. */
+async function learnCondition(secret, privateKey, features) {
+    const { challenge } = await postJson(root.dataset.adaptOptionsUrl);
+    // The server names learned templates itself, so only the content is sent and signed.
+    const { label, ...template } = addTemplate(secret, 'adapt', features);
+    const signature = signMessage(buildMessage('adapt', `${challenge}|${templateDigest(template)}`), privateKey);
+    const saved = await postJson(root.dataset.adaptStoreUrl, { template, signature });
+
+    console.info(`Periocular: learned template ${saved.label}${saved.replaced ? `, replacing ${saved.replaced}` : ''}`);
+}
+
+form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const email = form.email.value.trim();
+    const pin = form.pin.value;
+
+    if (!email || !/^\d{6,12}$/.test(pin)) {
+        return setStatus('Isi email dan PIN (6–12 digit).');
+    }
+
+    button.disabled = true;
+    let secret = null;
+    let keys = null;
+    let challengeIssued = false;
+
+    try {
+        setStatus('Meminta challenge dari server...');
+        const options = await postJson(root.dataset.optionsUrl, { email });
+        challengeIssued = true;
+
+        setStatus('Menyalakan kamera dan memuat model...');
+        const extractor = createFeatureExtractor();
+
+        if (extractor.version !== options.model_version) {
+            throw new Error('Metode pengenalan mata sudah diperbarui sejak kamu mendaftar. Daftarkan ulang biometrik periokular.');
+        }
+
+        await camera.start();
+
+        await waitForFace(camera, setStatus);
+        await runLivenessChallenge(camera, setStatus);
+
+        setStatus('Tatap kamera dengan mata terbuka...');
+        const crops = await captureEyeCrops(
+            camera,
+            PERIOCULAR_CONFIG.capture.loginFrames,
+            (n, total) => setStatus(`Merekam area mata ${n}/${total}...`),
+            setStatus,
+        );
+        camera.stop();
+
+        setStatus('Mencocokkan di perangkat ini...');
+        const features = [];
+
+        for (const crop of crops) {
+            features.push(await extractor.extract(crop));
+        }
+
+        const result = reproduce(features, options.helper_data);
+        console.info(
+            `Periocular bit errors: ${result.attempts.map((a) => `${a.label} ${a.bitErrors}/${a.codeLength}`).join(', ')}` +
+                (result.template ? `; matched ${result.template}` : '; no match'),
+        );
+
+        if (!result.secret) {
+            const labels = options.helper_data.templates.map((t) => t.label);
+            const hint = labels.includes('glasses') && labels.includes('no-glasses')
+                ? 'Pastikan wajah terlihat jelas di dalam oval, lalu coba lagi.'
+                : 'Kalau saat daftar kamu memakai kacamata, pakai juga sekarang (atau sebaliknya), lalu coba lagi.';
+
+            throw new PeriocularError('not_recognized', `Mata tidak dikenali. ${hint}`);
+        }
+
+        secret = result.secret;
+        keys = deriveKeyPair(secret, pin, options.helper_data.salt);
+        const signature = signMessage(buildMessage('login', options.challenge), keys.privateKey);
+        challengeIssued = false;
+        const { redirect } = await postJson(root.dataset.verifyUrl, { signature, template: result.template });
+        const matched = result.attempts.find((attempt) => attempt.label === result.template);
+
+        if (matched.bitErrors / matched.codeLength >= PERIOCULAR_CONFIG.fuzzyExtractor.adaptMinBitErrorRate) {
+            setStatus('Berhasil masuk. Menyimpan kondisi tempat ini supaya login berikutnya lebih stabil...');
+            // Best effort: the login already succeeded, so a failure here must not block it.
+            await learnCondition(secret, keys.privateKey, features).catch((error) =>
+                console.warn('Periocular: could not learn this condition.', error),
+            );
+        }
+
+        setStatus('Berhasil masuk. Kunci privat sudah dihapus dari perangkat ini.');
+        window.location.href = redirect;
+    } catch (error) {
+        console.error(error);
+
+        if (challengeIssued && error instanceof PeriocularError) {
+            await reportFailure(error.reason);
+        }
+
+        setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`);
+        button.disabled = false;
+    } finally {
+        camera.stop();
+        wipe(secret, keys?.privateKey);
+        form.pin.value = '';
+    }
+});

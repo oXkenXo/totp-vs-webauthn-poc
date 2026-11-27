@@ -1,0 +1,586 @@
+// Webcam + MediaPipe Face Landmarker: finds the eyes, crops the periocular region and runs a
+// random movement challenge. Video frames never leave the browser.
+
+import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
+import { PERIOCULAR_CONFIG } from './config.js';
+import {
+    ACTIONS, eyeSpan, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, toPixels,
+} from './liveness.js';
+import { keepSharpest, lightImbalance, placementProblem, sharpness } from './quality.js';
+
+// MediaPipe face mesh indices: outer eye corners (subject's right and left eye), forehead, chin, nose tip.
+const RIGHT_EYE_OUTER = 33;
+const LEFT_EYE_OUTER = 263;
+const FOREHEAD = 10;
+const CHIN = 152;
+const NOSE_TIP = 1;
+
+const GUIDE_COLORS = { idle: 'rgba(255, 255, 255, 0.7)', ok: '#22c55e', bad: '#ef4444' };
+
+// Closer than this (eye-corner distance in pixels) is required for a usable crop.
+const MIN_EYE_DISTANCE_PX = 60;
+
+const degrees = (radians) => (radians * 180) / Math.PI;
+
+/**
+ * Head pose from landmark depth. MediaPipe's z uses roughly the same scale as x (normalised by
+ * image width), so y is converted to that scale first. Looking straight at the camera gives about
+ * 0 for both; only the magnitude is used. Must match head_pose() in research/periocular_crop.py.
+ * @returns {{yaw: number, pitch: number}} degrees
+ */
+export function headPose(landmarks, width, height) {
+    const right = landmarks[RIGHT_EYE_OUTER];
+    const left = landmarks[LEFT_EYE_OUTER];
+    const top = landmarks[FOREHEAD];
+    const chin = landmarks[CHIN];
+
+    return {
+        yaw: degrees(Math.atan2(left.z - right.z, left.x - right.x)),
+        pitch: degrees(Math.atan2(chin.z - top.z, ((chin.y - top.y) * height) / width)),
+    };
+}
+
+const median = (values) => {
+    if (values.length === 0) {
+        return null;
+    }
+
+    const sorted = [...values].sort((a, b) => a - b);
+
+    return sorted[Math.floor(sorted.length / 2)];
+};
+
+export class PeriocularError extends Error {
+    /**
+     * @param {string} reason One of the server's CLIENT_FAILURES:
+     *   no_face, liveness_failed, not_recognized, camera_error, poor_capture.
+     */
+    constructor(reason, message) {
+        super(message);
+        this.reason = reason;
+    }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function createLandmarker() {
+    const { cdnWasmBase, cdnModelUrl, wasmBase, modelUrl } = PERIOCULAR_CONFIG.mediapipe;
+    const create = async (wasm, modelAssetPath) =>
+        FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(wasm), {
+            baseOptions: { modelAssetPath, delegate: 'GPU' },
+            runningMode: 'VIDEO',
+            numFaces: 2, // two so we can refuse frames with more than one face
+            outputFaceBlendshapes: true,
+        });
+
+    try {
+        return await create(cdnWasmBase, cdnModelUrl);
+    } catch (cdnError) {
+        console.warn('MediaPipe CDN not reachable, using the copies on this server.', cdnError);
+        return create(wasmBase, modelUrl);
+    }
+}
+
+export class EyeCamera {
+    /**
+     * @param {HTMLVideoElement} video
+     * @param {HTMLCanvasElement} overlay Drawn on top of the video to show the crop box.
+     */
+    constructor(video, overlay) {
+        this.video = video;
+        this.overlay = overlay;
+        this.stream = null;
+        this.landmarker = null;
+        this.lastTimestamp = 0;
+        this.guideState = 'idle';
+
+        const { width, height } = PERIOCULAR_CONFIG.crop;
+        this.cropCanvas = document.createElement('canvas');
+        this.cropCanvas.width = width;
+        this.cropCanvas.height = height;
+        this.cropContext = this.cropCanvas.getContext('2d', { willReadFrequently: true });
+    }
+
+    async start() {
+        if (!navigator.mediaDevices?.getUserMedia) {
+            throw new PeriocularError('camera_error', 'Browser ini tidak mendukung akses kamera (butuh HTTPS).');
+        }
+
+        try {
+            this.stream = await navigator.mediaDevices.getUserMedia({
+                video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+                audio: false,
+            });
+        } catch (error) {
+            throw new PeriocularError('camera_error', 'Izin kamera ditolak atau kamera tidak tersedia.');
+        }
+
+        this.video.srcObject = this.stream;
+        await this.video.play();
+        this.overlay.width = this.video.videoWidth;
+        this.overlay.height = this.video.videoHeight;
+        this.showGuide('idle');
+        this.landmarker ??= await createLandmarker();
+        await sleep(PERIOCULAR_CONFIG.capture.settleMs);
+    }
+
+    stop() {
+        this.stream?.getTracks().forEach((track) => track.stop());
+        this.stream = null;
+        this.video.srcObject = null;
+        this.overlay.getContext('2d').clearRect(0, 0, this.overlay.width, this.overlay.height);
+    }
+
+    /**
+     * Runs the landmarker on the current frame.
+     * @returns {{faces: number, landmarks: ?Array, blink: number}}
+     */
+    detect() {
+        const timestamp = Math.max(performance.now(), this.lastTimestamp + 1);
+        this.lastTimestamp = timestamp;
+        const result = this.landmarker.detectForVideo(this.video, timestamp);
+        const faces = result.faceLandmarks.length;
+
+        if (faces !== 1) {
+            this.drawBox(null);
+            return { faces, landmarks: null, blink: 0, pose: null };
+        }
+
+        const scores = Object.fromEntries(
+            (result.faceBlendshapes[0]?.categories ?? []).map((c) => [c.categoryName, c.score]),
+        );
+        const blink = Math.max(scores.eyeBlinkLeft ?? 0, scores.eyeBlinkRight ?? 0);
+        const landmarks = result.faceLandmarks[0];
+
+        return { faces, landmarks, blink, pose: headPose(landmarks, this.video.videoWidth, this.video.videoHeight) };
+    }
+
+    /**
+     * Where the face sits relative to the oval guide.
+     * @returns {{eyeSpan: number, offsetX: number, offsetY: number, eyeCenterX: number, eyeCenterY: number}}
+     *   eyeSpan and offsets as fractions of the video width/height; eye centre in pixels.
+     */
+    placement(landmarks) {
+        const w = this.video.videoWidth;
+        const h = this.video.videoHeight;
+        const a = landmarks[RIGHT_EYE_OUTER];
+        const b = landmarks[LEFT_EYE_OUTER];
+        const nose = landmarks[NOSE_TIP];
+        const { centerX, centerY } = PERIOCULAR_CONFIG.quality.guide;
+
+        return {
+            eyeSpan: Math.hypot((b.x - a.x) * w, (b.y - a.y) * h) / w,
+            offsetX: nose.x - centerX,
+            offsetY: nose.y - centerY,
+            eyeCenterX: ((a.x + b.x) / 2) * w,
+            eyeCenterY: ((a.y + b.y) / 2) * h,
+        };
+    }
+
+    /** Recolours the oval guide ('idle', 'ok' or 'bad') and redraws the overlay. */
+    showGuide(state, geometry = null) {
+        this.guideState = state;
+        this.drawBox(geometry);
+    }
+
+    /** Eye-corner geometry in video pixels, or null when the face is too far away. */
+    geometry(landmarks) {
+        const w = this.video.videoWidth;
+        const h = this.video.videoHeight;
+        const a = landmarks[RIGHT_EYE_OUTER];
+        const b = landmarks[LEFT_EYE_OUTER];
+        const ax = a.x * w;
+        const ay = a.y * h;
+        const bx = b.x * w;
+        const by = b.y * h;
+        const distance = Math.hypot(bx - ax, by - ay);
+
+        if (distance < MIN_EYE_DISTANCE_PX) {
+            return null;
+        }
+
+        const angle = Math.atan2(by - ay, bx - ax);
+        const { upwardShift } = PERIOCULAR_CONFIG.crop;
+        // "Up" in the face's own frame, so the shift follows a tilted head.
+        const cx = (ax + bx) / 2 + Math.sin(angle) * upwardShift * distance;
+        const cy = (ay + by) / 2 - Math.cos(angle) * upwardShift * distance;
+
+        return { cx, cy, angle, distance };
+    }
+
+    /**
+     * Crops, rotates and scales the eye region to a fixed-size grayscale image.
+     * @returns {?Float32Array} width*height luminance values in [0, 1], or null if unusable.
+     */
+    cropPeriocular(landmarks) {
+        const geometry = this.geometry(landmarks);
+        this.drawBox(geometry);
+
+        if (!geometry) {
+            return null;
+        }
+
+        const { width, height, spanFactor } = PERIOCULAR_CONFIG.crop;
+        const scale = width / (spanFactor * geometry.distance);
+        const ctx = this.cropContext;
+
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.translate(width / 2, height / 2);
+        ctx.scale(scale, scale);
+        ctx.rotate(-geometry.angle);
+        ctx.translate(-geometry.cx, -geometry.cy);
+        ctx.drawImage(this.video, 0, 0, this.video.videoWidth, this.video.videoHeight);
+
+        const rgba = ctx.getImageData(0, 0, width, height).data;
+        const gray = new Float32Array(width * height);
+
+        for (let i = 0; i < gray.length; i++) {
+            gray[i] = (0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]) / 255;
+        }
+
+        return gray;
+    }
+
+    drawBox(geometry) {
+        const ctx = this.overlay.getContext('2d');
+        ctx.clearRect(0, 0, this.overlay.width, this.overlay.height);
+        this.drawGuide(ctx);
+
+        if (!geometry) {
+            return;
+        }
+
+        const { width, height, spanFactor } = PERIOCULAR_CONFIG.crop;
+        const halfW = (spanFactor * geometry.distance) / 2;
+        const halfH = (halfW * height) / width;
+
+        ctx.save();
+        ctx.translate(geometry.cx, geometry.cy);
+        ctx.rotate(geometry.angle);
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(-halfW, -halfH, halfW * 2, halfH * 2);
+        ctx.restore();
+    }
+
+    /** Face-shaped oval sized for the middle of the allowed eye-span range. */
+    drawGuide(ctx) {
+        const w = this.overlay.width;
+        const h = this.overlay.height;
+
+        if (!w || !h) {
+            return;
+        }
+
+        const { centerX, centerY, minEyeSpan, maxEyeSpan } = PERIOCULAR_CONFIG.quality.guide;
+        // A face is roughly 2.2 outer-eye-corner spans wide and 1.35 times as tall as it is wide.
+        const radiusX = (((minEyeSpan + maxEyeSpan) / 2) * w * 2.2) / 2;
+        const radiusY = Math.min(radiusX * 1.35, h * 0.46);
+
+        ctx.save();
+        ctx.strokeStyle = GUIDE_COLORS[this.guideState];
+        ctx.lineWidth = 5;
+        ctx.setLineDash(this.guideState === 'idle' ? [14, 10] : []);
+        ctx.beginPath();
+        ctx.ellipse(centerX * w, centerY * h, radiusX, radiusY, 0, 0, 2 * Math.PI);
+        ctx.stroke();
+        ctx.restore();
+    }
+}
+
+/**
+ * Waits until the face sits in the oval guide for a moment, so the blink challenge does not fail
+ * while the user is still getting into position after pressing the button.
+ */
+export async function waitForFace(camera, onStatus) {
+    const { faceWaitMs } = PERIOCULAR_CONFIG.capture;
+    const deadline = performance.now() + faceWaitMs;
+    const steadyFramesNeeded = 5;
+    let steadyFrames = 0;
+    let lastMessage = null;
+
+    const say = (message) => {
+        if (message !== lastMessage) {
+            lastMessage = message;
+            onStatus(message);
+        }
+    };
+
+    while (performance.now() < deadline) {
+        const { faces, landmarks } = camera.detect();
+        const problem = faces === 1
+            ? placementProblem(camera.placement(landmarks), PERIOCULAR_CONFIG.quality.guide)
+            : faces > 1
+              ? 'Pastikan hanya ada satu wajah di depan kamera.'
+              : 'Masukkan wajah ke dalam oval.';
+
+        if (problem) {
+            steadyFrames = 0;
+            camera.showGuide('bad');
+            say(problem);
+        } else {
+            camera.showGuide('ok');
+            say('Posisi pas, tahan sebentar...');
+
+            if (++steadyFrames >= steadyFramesNeeded) {
+                return;
+            }
+        }
+
+        await sleep(100);
+    }
+
+    camera.showGuide('idle');
+    throw new PeriocularError('no_face', `${lastMessage ?? 'Wajah tidak terdeteksi.'} Lalu coba lagi.`);
+}
+
+/**
+ * Random movement challenge (see liveness.js): a few movements in an order chosen now, each within
+ * a time limit, facing the camera again in between. Turns are also checked for flatness, so a
+ * tilted photo or phone screen fails. A recorded video cannot follow an order it did not know;
+ * a live, remotely controlled video or a real-time deepfake still can.
+ */
+export async function runLivenessChallenge(camera, onStatus) {
+    const config = PERIOCULAR_CONFIG.liveness;
+    const challenge = pickChallenge(config.steps);
+    const w = () => camera.video.videoWidth;
+    const h = () => camera.video.videoHeight;
+    let faceMissingSince = null;
+
+    /** One frame with exactly one face, or null; throws when the face is gone for too long. */
+    const frame = () => {
+        const result = camera.detect();
+
+        if (result.faces === 1) {
+            faceMissingSince = null;
+            return result;
+        }
+
+        faceMissingSince ??= performance.now();
+
+        if (performance.now() - faceMissingSince > 1500) {
+            throw new PeriocularError('no_face', result.faces > 1 ? 'Terdeteksi lebih dari satu wajah.' : 'Wajah hilang dari kamera.');
+        }
+
+        return null;
+    };
+
+    // Frontal reference: median nose position over a few frames.
+    const frontal = [];
+    let frontalLandmarks = null;
+
+    while (frontal.length < 6) {
+        const result = frame();
+
+        if (result) {
+            frontal.push(noseOffset(result.landmarks, w(), h()));
+            frontalLandmarks = result.landmarks;
+        }
+
+        await sleep(30);
+    }
+
+    const baseline = { dx: median(frontal.map((o) => o.dx)), dy: median(frontal.map((o) => o.dy)) };
+    let flattest = Infinity;
+
+    for (const [index, action] of challenge.entries()) {
+        const label = `Gerakan ${index + 1} dari ${challenge.length}: ${ACTIONS[action]}`;
+        onStatus(label);
+        camera.showGuide('idle');
+
+        const deadline = performance.now() + config.stepTimeoutMs;
+        let eyesClosed = false;
+        let done = false;
+
+        while (!done && performance.now() < deadline) {
+            const result = frame();
+
+            if (result) {
+                const moved = movement(noseOffset(result.landmarks, w(), h()), baseline);
+
+                if (action === 'blink') {
+                    if (!eyesClosed && result.blink > config.closedThreshold) {
+                        eyesClosed = true;
+                    } else if (eyesClosed && result.blink < config.openThreshold) {
+                        done = true;
+                    }
+                } else {
+                    const verdict = judgeMovement(action, moved);
+
+                    if (verdict === 'wrong') {
+                        throw new PeriocularError('liveness_failed', 'Gerakan tidak sesuai perintah. Ikuti perintah di layar, lalu coba lagi.');
+                    }
+
+                    if (verdict === 'done') {
+                        done = true;
+
+                        if (action === 'left' || action === 'right') {
+                            const residual = flatnessResidual(
+                                toPixels(frontalLandmarks, w(), h()),
+                                toPixels(result.landmarks, w(), h()),
+                                eyeSpan(result.landmarks, w(), h()),
+                            );
+                            flattest = Math.min(flattest, residual);
+                            console.info(`Periocular liveness: flatness residual ${residual.toFixed(4)} on ${action}`);
+                        }
+                    }
+                }
+            }
+
+            await sleep(30);
+        }
+
+        if (!done) {
+            throw new PeriocularError('liveness_failed', `Waktu habis untuk "${ACTIONS[action]}". Coba lagi dan ikuti perintahnya.`);
+        }
+
+        camera.showGuide('ok');
+
+        if (index < challenge.length - 1 || action !== 'blink') {
+            await returnToCenter(frame, baseline, w, h, onStatus);
+        }
+    }
+
+    if (flattest < config.minFlatnessResidual) {
+        throw new PeriocularError('liveness_failed', 'Wajah terlihat datar seperti foto atau layar. Gunakan wajah asli di depan kamera.');
+    }
+
+    onStatus('Gerakan selesai.');
+}
+
+/** Waits until the user faces the camera again, so the next movement starts from the front. */
+async function returnToCenter(frame, baseline, w, h, onStatus) {
+    const { centerTimeoutMs, centerThreshold } = PERIOCULAR_CONFIG.liveness;
+    const deadline = performance.now() + centerTimeoutMs;
+    let steady = 0;
+
+    onStatus('Bagus. Kembali menghadap kamera.');
+
+    while (performance.now() < deadline) {
+        const result = frame();
+
+        if (result) {
+            const moved = movement(noseOffset(result.landmarks, w(), h()), baseline);
+            const offCenter = Math.max(Math.abs(moved.left), Math.abs(moved.up));
+            steady = offCenter < centerThreshold && result.blink < PERIOCULAR_CONFIG.liveness.openThreshold ? steady + 1 : 0;
+
+            if (steady >= 4) {
+                return;
+            }
+        }
+
+        await sleep(30);
+    }
+
+    throw new PeriocularError('liveness_failed', 'Wajah tidak kembali menghadap kamera. Coba lagi.');
+}
+
+/**
+ * Collects eye-region crops, only from frames where the face sits in the oval guide, the eyes are
+ * open, the head faces the camera and holds still, and the light is usable. It gathers more good
+ * frames than needed and keeps the sharpest. Rejected frames produce a hint so the user can adjust.
+ * @param {(message: string) => void} onHint
+ * @returns {Promise<Float32Array[]>}
+ */
+export async function captureEyeCrops(camera, count, onProgress, onHint = () => {}) {
+    const { frameIntervalMs, maxCaptureMs, maxBlinkScore, oversample } = PERIOCULAR_CONFIG.capture;
+    const quality = PERIOCULAR_CONFIG.quality;
+    const { width: cropW, height: cropH } = PERIOCULAR_CONFIG.crop;
+    const target = Math.ceil(count * oversample);
+    const deadline = performance.now() + maxCaptureMs;
+    const candidates = [];
+    const stats = { yaw: [], pitch: [], brightness: [], eyeSpan: [], imbalance: [] };
+    const rejected = { noFace: 0, placement: 0, eyesClosed: 0, pose: 0, moving: 0, tooFar: 0, light: 0 };
+    let previousEye = null;
+    let lastHint = null;
+
+    const reject = (key, message) => {
+        rejected[key]++;
+        camera.showGuide('bad');
+
+        if (message !== lastHint) {
+            lastHint = message;
+            onHint(message);
+        }
+    };
+
+    while (candidates.length < target && performance.now() < deadline) {
+        const { faces, landmarks, blink, pose } = camera.detect();
+        const place = faces === 1 ? camera.placement(landmarks) : null;
+        const placeProblem = place ? placementProblem(place, quality.guide) : null;
+        const motion = place && previousEye
+            ? Math.hypot(place.eyeCenterX - previousEye.x, place.eyeCenterY - previousEye.y) / (place.eyeSpan * camera.video.videoWidth)
+            : 0;
+        previousEye = place ? { x: place.eyeCenterX, y: place.eyeCenterY } : null;
+
+        if (faces !== 1) {
+            reject('noFace', faces > 1 ? 'Pastikan hanya ada satu wajah di depan kamera.' : 'Wajah tidak terlihat. Masukkan wajah ke dalam oval.');
+        } else if (placeProblem) {
+            reject('placement', placeProblem);
+        } else if (blink >= maxBlinkScore) {
+            reject('eyesClosed', 'Buka mata dan tatap kamera.');
+        } else if (Math.abs(pose.yaw) > quality.maxYawDeg) {
+            reject('pose', 'Hadapkan wajah lurus ke kamera, jangan menoleh.');
+        } else if (Math.abs(pose.pitch) > quality.maxPitchDeg) {
+            reject('pose', 'Luruskan kepala, jangan menunduk atau mendongak.');
+        } else if (motion > quality.maxMotion) {
+            reject('moving', 'Tahan posisi sebentar, jangan bergerak.');
+        } else {
+            camera.guideState = 'ok';
+            const crop = camera.cropPeriocular(landmarks);
+            const brightness = crop ? crop.reduce((a, b) => a + b, 0) / crop.length : null;
+            const imbalance = crop ? lightImbalance(crop, cropW, cropH) : null;
+
+            if (!crop) {
+                reject('tooFar', 'Dekatkan wajah ke kamera.');
+            } else if (brightness < quality.minBrightness) {
+                reject('light', 'Terlalu gelap. Tambah cahaya dari depan wajah.');
+            } else if (brightness > quality.maxBrightness) {
+                reject('light', 'Terlalu silau. Kurangi cahaya yang langsung mengenai wajah.');
+            } else if (imbalance > quality.maxLightImbalance) {
+                reject('light', 'Cahaya hanya dari satu sisi. Hadapkan wajah ke sumber cahaya.');
+            } else {
+                candidates.push({ crop, sharpness: sharpness(crop, cropW, cropH) });
+                stats.yaw.push(pose.yaw);
+                stats.pitch.push(pose.pitch);
+                stats.brightness.push(brightness);
+                stats.eyeSpan.push(place.eyeSpan);
+                stats.imbalance.push(imbalance);
+                lastHint = null;
+                onProgress(Math.min(candidates.length, target), target);
+            }
+        }
+
+        await sleep(frameIntervalMs);
+    }
+
+    camera.showGuide('idle');
+    const kept = keepSharpest(candidates, count);
+    const fmt = (values, digits = 2) => median(values)?.toFixed(digits);
+
+    // Logged for calibrating the quality limits against real captures.
+    console.info(
+        `Periocular capture: ${kept.length}/${count} kept of ${candidates.length} good frames; ` +
+            `median yaw ${fmt(stats.yaw, 1)}, pitch ${fmt(stats.pitch, 1)}, brightness ${fmt(stats.brightness)}, ` +
+            `eye span ${fmt(stats.eyeSpan, 3)}, light imbalance ${fmt(stats.imbalance)}, ` +
+            `sharpness kept ${fmt(kept.map((c) => c.sharpness), 4)} / all ${fmt(candidates.map((c) => c.sharpness), 4)}; ` +
+            `rejected ${JSON.stringify(rejected)}`,
+    );
+
+    if (kept.length < count) {
+        const totalRejected = Object.values(rejected).reduce((a, b) => a + b, 0);
+        const reason = rejected.noFace * 2 >= totalRejected ? 'no_face' : 'poor_capture';
+
+        throw new PeriocularError(reason, `${lastHint ?? 'Tidak cukup frame mata yang jelas.'} Lalu coba lagi.`);
+    }
+
+    return kept.map((c) => c.crop);
+}
+
+/** Shows a countdown message, e.g. between registration stages. */
+export async function countdown(message, ms, onStatus) {
+    for (let left = Math.ceil(ms / 1000); left > 0; left--) {
+        onStatus(`${message} (${left})`);
+        await sleep(1000);
+    }
+}

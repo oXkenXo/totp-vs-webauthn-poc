@@ -23,6 +23,9 @@
                                 'bg-green-100 text-green-700' => $log->status === 'success',
                                 'bg-red-100 text-red-700' => $log->status === 'failed',
                             ])>{{ $log->status }}</span>
+                            @if ($log->detail)
+                                <span class="ml-1 text-xs text-gray-400">{{ $log->detail }}</span>
+                            @endif
                         </td>
                         <td class="py-2 pr-4 text-gray-600">{{ $log->duration_ms ? $log->duration_ms.' ms' : '-' }}</td>
                         <td class="py-2 pr-4 text-gray-400">{{ $log->ip_address }}</td>

@@ -14,6 +14,7 @@ class SecurityController extends Controller
 
         return view('account.security', [
             'passkeys' => $user->webAuthnCredentials()->latest()->get(),
+            'periocular' => $user->periocularCredential,
             'authLogs' => $user->authLogs()->latest()->limit(15)->get(),
         ]);
     }

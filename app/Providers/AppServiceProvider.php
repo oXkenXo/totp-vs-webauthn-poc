@@ -42,6 +42,23 @@ class AppServiceProvider extends ServiceProvider
             ->response(fn (Request $request, array $headers) => back()
                 ->withErrors(['code' => $tooMany($headers)])));
 
+        // Keyed per account and IP, with a separate bucket per step, so participants sharing a campus
+        // IP do not block each other. The second limit caps an account across all IPs.
+        RateLimiter::for('periocular', function (Request $request) use ($tooMany) {
+            $account = match (true) {
+                $request->user() !== null => 'user:'.$request->user()->getAuthIdentifier(),
+                $request->filled('email') => 'email:'.Str::lower($request->string('email')->toString()),
+                default => 'pending:'.($request->session()->get('periocular_challenge.user_id') ?? 'none'),
+            };
+            $bucket = 'periocular|'.$request->route()?->getName().'|'.$account;
+            $respond = fn (Request $request, array $headers) => response()->json(['message' => $tooMany($headers)], 429, $headers);
+
+            return [
+                Limit::perMinute(10)->by($bucket.'|'.$request->ip())->response($respond),
+                Limit::perMinute(30)->by($bucket)->response($respond),
+            ];
+        });
+
         // Passkey assertions cannot be guessed, so this only curbs abuse; it stays looser because
         // research participants on one campus network share a single public IP. Each route gets its
         // own bucket so fetching options does not eat into the login attempts.

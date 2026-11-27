@@ -13,6 +13,7 @@ class AuthLog extends Model
         'email_attempted',
         'method',
         'status',
+        'detail',
         'duration_ms',
         'ip_address',
         'user_agent',
@@ -23,13 +24,14 @@ class AuthLog extends Model
         return $this->belongsTo(User::class);
     }
 
-    public static function record(Request $request, string $method, string $status, ?User $user = null, ?int $durationMs = null): self
+    public static function record(Request $request, string $method, string $status, ?User $user = null, ?int $durationMs = null, ?string $detail = null): self
     {
         return self::create([
             'user_id' => $user?->id,
             'email_attempted' => $user?->email ?? $request->input('email'),
             'method' => $method,
             'status' => $status,
+            'detail' => $detail,
             'duration_ms' => $durationMs,
             'ip_address' => $request->ip(),
             'user_agent' => (string) $request->userAgent(),

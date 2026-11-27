@@ -1,0 +1,100 @@
+// Shared settings for the periocular authenticator. Everything here runs in the user's browser.
+//
+// Values marked RESEARCH are the knobs the feasibility study is meant to tune. Changing any of
+// them changes the bits a scan produces, so existing enrollments stop matching: bump the matching
+// version string so the server can tell old and new enrollments apart.
+
+export const PERIOCULAR_CONFIG = {
+    mediapipe: {
+        // Loaded from public CDNs first: the runtime and model are ~18 MB, too slow to serve from a
+        // home server behind a tunnel. Only these files are downloaded; nothing is sent to the CDNs.
+        // Keep the version equal to @mediapipe/tasks-vision in package.json.
+        cdnWasmBase: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm',
+        cdnModelUrl:
+            'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+        // Local copies, used when a CDN is unreachable. Copied/downloaded by `npm run assets:periocular`
+        // (runs automatically after npm install).
+        wasmBase: '/vendor/mediapipe/wasm',
+        modelUrl: '/models/face_landmarker.task',
+    },
+
+    // Geometry of the eye-region crop, relative to the distance between the two outer eye corners.
+    // Must stay identical to CROP_* in research/periocular_crop.py so research data matches the web.
+    crop: {
+        width: 96, // output pixels
+        height: 48,
+        spanFactor: 1.6, // crop width = spanFactor x eye-corner distance
+        upwardShift: 0.12, // move the crop centre up (towards the brows), as a fraction of that distance
+    },
+
+    capture: {
+        enrollStages: 2, // RESEARCH: registration records this many stages, with a pause to shift position
+        enrollFrames: 20, // RESEARCH: frames kept per registration stage
+        loginFrames: 15, // RESEARCH: frames averaged at login
+        oversample: 1.5, // collect this many times more good frames, then keep only the sharpest
+        stagePauseMs: 3000,
+        conditionPauseMs: 8000, // time to take glasses off between the two enrollment conditions
+        settleMs: 1000, // after the camera starts, so its auto exposure can settle
+        faceWaitMs: 20000, // how long to wait for the face to sit in the oval before the blink challenge
+        frameIntervalMs: 90,
+        maxCaptureMs: 20000, // per stage
+        maxBlinkScore: 0.3, // frames are only kept while the eyeBlink score is below this (eyes open)
+    },
+
+    // Frames outside these limits are skipped (with a hint to the user), so enrollment and login
+    // average comparable views. Must stay identical to QUALITY_* in research/periocular_crop.py.
+    quality: {
+        maxYawDeg: 20, // RESEARCH: head turned left/right
+        maxPitchDeg: 20, // RESEARCH: head tilted up/down
+        minBrightness: 0.12, // mean crop luminance in [0, 1]; darker crops are mostly sensor noise
+        maxBrightness: 0.92, // brighter crops are washed out
+        maxLightImbalance: 0.4, // |left - right| / (left + right) of the crop; above this one side is in shadow
+        maxMotion: 0.04, // eye-centre movement between frames, as a fraction of the eye-corner span
+        // Oval guide on the video, as fractions of the video size. The nose tip must sit near its
+        // centre and the eye-corner span must be within range, so every crop has a similar scale.
+        guide: { centerX: 0.5, centerY: 0.5, maxOffset: 0.12, minEyeSpan: 0.1, maxEyeSpan: 0.3 },
+    },
+
+    // Random movement challenge + flatness check (see liveness.js). Movements are measured as how far
+    // the nose tip moves from its frontal position, in eye-corner spans.
+    liveness: {
+        steps: 3, // RESEARCH: movements per challenge, picked at random from 5 (60 possible orders)
+        stepTimeoutMs: 6000, // each movement must happen within this time after it is asked for
+        centerTimeoutMs: 6000, // time to face the camera again between movements
+        turnThreshold: 0.15, // RESEARCH: nose shift counted as a left/right turn (~15 degrees)
+        pitchThreshold: 0.1, // RESEARCH: nose shift counted as looking up/down
+        centerThreshold: 0.07, // back within this of the frontal position counts as facing the camera
+        wrongMovementFactor: 1.4, // a different movement this much past its threshold fails the step
+        // RESEARCH: below this flatness residual (eye-corner spans) the "head" moved like a flat
+        // picture. Synthetic test: flat picture ~0.005, real head turned 15 degrees ~0.07.
+        minFlatnessResidual: 0.012,
+        closedThreshold: 0.45, // MediaPipe eyeBlink blendshape score counted as "eyes closed"
+        openThreshold: 0.2, // score counted as "eyes open again" when counting blinks
+    },
+
+    // Feature-level fusion of LCN grid + CLAHE grid + LBP (see features.js). Must stay identical to
+    // GRID_*, LCN_*, CLAHE_*, LBP_* and FUSION_WEIGHTS in research/evaluate.py.
+    features: {
+        grid: { width: 48, height: 24 }, // low-resolution grid of the LCN and CLAHE parts
+        lcn: { radius: 3, epsilon: 0.05, clip: 3 }, // RESEARCH: window = (2 x radius + 1) grid cells
+        clahe: { tilesX: 4, tilesY: 2, clipLimit: 2 }, // RESEARCH: tiles of 24x24 crop pixels
+        lbp: { cellsX: 8, cellsY: 4 }, // RESEARCH: cells of 12x12 crop pixels
+        // RESEARCH: weights of the three parts (sum to 1). LBP gets a 3x3 blur first: on its own it
+        // fails in a dark, noisy room, and unblurred it drags the fusion down.
+        fusion: { lcn: 0.5, clahe: 0.2, lbp: 0.3 },
+    },
+
+    fuzzyExtractor: {
+        scheme: 'simhash-repetition-soft-v2',
+        // Random hyperplanes; each account keeps the ones its own eyes are most stable on. Doubling
+        // this from 1024 cut the login bit error rate by about a factor of three in simulation.
+        projectionCount: 2048,
+        secretBits: 128, // length of the random secret the key is derived from
+        repetition: 5, // RESEARCH: each secret bit is spread over this many feature bits (corrects up to 2 flips)
+        projectionSeed: 20261119,
+        // RESEARCH: a successful login with at least this share of bit errors came from a condition
+        // the templates do not cover well (another room, light from another side), so it is learned
+        // as an extra template. Real logins: same place ~2-7%, new place that still worked ~7%.
+        adaptMinBitErrorRate: 0.04,
+    },
+};

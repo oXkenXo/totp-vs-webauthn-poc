@@ -4,7 +4,10 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
-        "dev": "vite"
+        "dev": "vite",
+        "postinstall": "node scripts/copy-periocular-assets.mjs",
+        "assets:periocular": "node scripts/copy-periocular-assets.mjs",
+        "test:periocular": "node --test \"tests/js/*.test.mjs\""
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.0.0",
@@ -15,5 +18,11 @@
     },
     "optionalDependencies": {
         "@laravel/multiplex": "^0.4.1"
+    },
+    "dependencies": {
+        "@mediapipe/tasks-vision": "^1.2.3",
+        "@noble/curves": "^2.4.0",
+        "@noble/hashes": "^2.4.0",
+        "onnxruntime-web": "^1.31.1"
     }
 }

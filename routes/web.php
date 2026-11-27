@@ -6,6 +6,9 @@ use App\Http\Controllers\Account\TotpController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Periocular\PeriocularLoginController;
+use App\Http\Controllers\Periocular\PeriocularRegisterController;
+use App\Http\Controllers\Periocular\PeriocularTemplateController;
 use App\Http\Controllers\WebAuthn\WebAuthnLoginController;
 use App\Http\Controllers\WebAuthn\WebAuthnRegisterController;
 use Illuminate\Support\Facades\Route;
@@ -25,6 +28,11 @@ Route::middleware('guest')->group(function () {
     // Passwordless WebAuthn/passkey login challenge + verification (guest-accessible by design).
     Route::post('webauthn/login/options', [WebAuthnLoginController::class, 'options'])->middleware('throttle:passkey-login')->name('webauthn.login.options');
     Route::post('webauthn/login', [WebAuthnLoginController::class, 'login'])->middleware('throttle:passkey-login')->name('webauthn.login');
+
+    // Periocular (eye-region) login: the browser does all biometric work and only sends a signature.
+    Route::get('periokular/masuk', [PeriocularLoginController::class, 'show'])->name('periocular.login');
+    Route::post('periokular/login/options', [PeriocularLoginController::class, 'options'])->middleware('throttle:periocular')->name('periocular.login.options');
+    Route::post('periokular/login', [PeriocularLoginController::class, 'login'])->middleware('throttle:periocular')->name('periocular.login.verify');
 });
 
 Route::middleware('auth')->group(function () {
@@ -43,4 +51,13 @@ Route::middleware('auth')->group(function () {
     // Passkey enrollment requires an authenticated user (the package's AttestationRequest::authorize() enforces this).
     Route::post('webauthn/register/options', [WebAuthnRegisterController::class, 'options'])->name('webauthn.register.options');
     Route::post('webauthn/register', [WebAuthnRegisterController::class, 'register'])->name('webauthn.register');
+
+    Route::get('periokular/daftar', [PeriocularRegisterController::class, 'show'])->name('periocular.register');
+    Route::post('periokular/register/options', [PeriocularRegisterController::class, 'options'])->middleware('throttle:periocular')->name('periocular.register.options');
+    Route::post('periokular/register', [PeriocularRegisterController::class, 'store'])->middleware('throttle:periocular')->name('periocular.register.store');
+    Route::delete('periokular', [PeriocularRegisterController::class, 'destroy'])->name('periocular.destroy');
+
+    // Adaptive enrollment right after a periocular login, signed with the periocular key.
+    Route::post('periokular/templates/options', [PeriocularTemplateController::class, 'options'])->middleware('throttle:periocular')->name('periocular.templates.options');
+    Route::post('periokular/templates', [PeriocularTemplateController::class, 'store'])->middleware('throttle:periocular')->name('periocular.templates.store');
 });

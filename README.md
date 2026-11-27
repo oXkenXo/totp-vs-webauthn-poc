@@ -53,6 +53,55 @@ Untuk development frontend dengan hot-reload, jalankan `npm run dev` di terminal
 5. Logout, lalu di halaman login klik **Masuk dengan Passkey** — tanpa isi password sama sekali.
 6. Lihat **Log Waktu & Hasil Autentikasi** di dashboard / halaman Keamanan Akun untuk bandingkan durasi & tingkat keberhasilan tiap metode.
 
+## Login biometrik periokular (riset)
+
+Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa inframerah) + PIN.
+
+- Semua pemrosesan biometrik jalan **di browser** (`resources/js/periocular/`): kamera dan deteksi mata
+  (MediaPipe), fitur mata, fuzzy extractor, dan kunci ECDSA P-256.
+- Fitur mata: satu metode, gabungan (feature-level fusion) LCN 50% + CLAHE 20% + LBP 30%, dengan blur 3x3
+  sebelum LBP supaya tahan noise kamera di ruangan gelap. Bobot dan parameternya di `features` pada `config.js`;
+  mengubahnya membuat user harus daftar ulang. Perbandingan tiap komponen untuk laporan dibuat di `research/`.
+- Hanya frame dengan wajah menghadap kamera (sudut kepala ±20°) dan kecerahan cukup yang dipakai; selain itu
+  user diberi petunjuk di layar. Batasnya ada di `quality` pada `config.js`.
+- Kacamata mengubah area mata jauh lebih besar daripada cahaya (uji nyata: bit error 4% → 19% saat kacamata
+  dilepas). Dengan centang "Saya kadang memakai kacamata", mata direkam pakai dan tanpa kacamata: dua template
+  (`helper_data.templates`) mengunci kunci yang sama, dan login mencoba keduanya. `auth_logs.detail` mencatat
+  template yang cocok (`template:glasses` / `template:no-glasses`).
+- **Akun belajar tempat baru (adaptive template)**: login yang berhasil dengan bit error ≥ 4% (tempat lain,
+  arah cahaya lain) disimpan sebagai template tambahan `adapt-N` dari frame login itu, mengunci rahasia yang
+  sama. Template ditandatangani kunci periokular bersama sidiknya (`/periokular/templates`), jadi hanya pemilik
+  kunci yang bisa menambah. Maksimal 4 template per akun; template pendaftaran tidak pernah diganti, template
+  belajar yang paling lama yang diganti (`auth_logs` metode `periocular-adapt`). Simulasi tempat yang cukup
+  berbeda: 1/10 login berhasil sebelum belajar, 10/10 setelah satu login berhasil dipelajari. Tempat yang
+  sangat berbeda (login pertama di sana selalu gagal) tetap perlu daftar ulang.
+- **Cek wajah hidup tanpa model** (`liveness.js`): saat daftar dan login, user diminta 3 gerakan acak dari 5
+  (toleh kiri/kanan, lihat atas/bawah, kedip; 60 kemungkinan urutan) dengan batas waktu, jadi video yang
+  direkam sebelumnya dan disodorkan ke kamera tidak bisa mengikuti urutannya. Saat menoleh, titik wajah
+  dicek apakah bergerak seperti kepala 3D atau seperti gambar datar (foto/layar yang dimiringkan), tanpa
+  kamera inframerah. Uji serangan "rekam wajah di HP lalu sodorkan" dicatat di `auth_logs` sebagai
+  `liveness_failed`.
+- Kunci privat dibuat ulang dari mata + PIN setiap login, dipakai untuk satu tanda tangan, lalu dihapus.
+- Server hanya menyimpan **kunci publik** dan **helper data** (`periocular_credentials`) dan memverifikasi
+  tanda tangan (`App\Services\EcdsaVerifier`). Gambar mata, fitur, PIN, dan kunci privat tidak pernah dikirim.
+- Halaman: `/periokular/daftar` (setelah login) dan `/periokular/masuk`. Semua percobaan tercatat di `auth_logs`
+  dengan metode `periocular`, termasuk alasan gagal (`not_recognized`, `liveness_failed`, `poor_capture`,
+  `bad_signature`, ...).
+- Eksperimen dan uji kelayakan: lihat `research/README.md`.
+
+Setelah `git pull`: `npm install` (sekaligus menyalin runtime MediaPipe/ONNX ke `public/vendor/`),
+`npm run build`, `php artisan migrate`. Test: `php artisan test` dan `npm run test:periocular`.
+
+Keterbatasan riset yang perlu ditulis di laporan: fitur tanpa model (LCN, CLAHE, LBP) membedakan orang kurang
+baik dibanding model CNN dan belum tahan terhadap kepala yang menoleh jauh; **bingkai kacamata yang mirip bisa
+membuat orang lain lolos** (data sintetis dengan bingkai identik: FAR 39%, karena bit paling stabil berasal dari
+bingkai, bukan mata), sehingga perlu diukur dengan data asli dan bisa diperbaiki dengan memusatkan fitur pada
+rata-rata populasi (termasuk pemakai kacamata); beberapa template untuk satu kunci (kacamata, tempat yang
+dipelajari) membocorkan di mana bit antar-kondisi berbeda (bukan rahasianya), makin banyak template makin banyak
+kebocoran; tantangan gerakan acak masih bisa ditembus video yang dikendalikan langsung (deepfake real-time, virtual webcam)
+dan cek 3D hanya menangkap gambar datar, bukan video wajah asli yang menoleh; penghapusan kunci di JavaScript bersifat
+*best effort*; format tanda tangan belum dibungkus sebagai assertion WebAuthn standar.
+
 ## Catatan & keterbatasan
 
 - WebAuthn butuh konteks aman: `localhost` otomatis dianggap *secure context* oleh browser, tapi untuk deploy ke domain lain wajib HTTPS. Set `WEBAUTHN_ID` di `.env` ke domain produksi kalau sudah deploy.

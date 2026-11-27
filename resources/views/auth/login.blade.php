@@ -40,6 +40,11 @@
         </button>
         <p id="passkey-status" class="mt-2 text-center text-xs text-gray-400"></p>
 
+        <a href="{{ route('periocular.login') }}"
+            class="mt-3 block w-full rounded border border-gray-300 py-2 text-center font-medium text-gray-700 hover:bg-gray-50">
+            Masuk dengan Mata (Periokular, riset)
+        </a>
+
         <p class="mt-4 text-center text-sm text-gray-500">
             Belum punya akun? <a href="{{ route('register') }}" class="text-red-700 hover:underline">Daftar</a>
         </p>

@@ -16,6 +16,13 @@
 /auth.json
 /node_modules
 /public/build
+/public/vendor/mediapipe
+/public/vendor/onnxruntime
+/public/models/*.task
+/research/data
+/research/results
+/research/.venv
+__pycache__/
 /public/fonts-manifest.dev.json
 /public/hot
 /public/storage

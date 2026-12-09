@@ -18,8 +18,28 @@ const button = document.getElementById('periocular-start');
 const camera = new EyeCamera(document.getElementById('periocular-video'), document.getElementById('periocular-overlay'));
 const setStatus = (text) => (statusEl.textContent = text);
 
-async function reportFailure(reason) {
-    await postJson(root.dataset.verifyUrl, { failure: reason }).catch(() => {});
+function bestAttemptMetrics(attempts, matchedLabel = null) {
+    if (!Array.isArray(attempts) || attempts.length === 0) {
+        return null;
+    }
+
+    const chosen = matchedLabel
+        ? attempts.find((a) => a.label === matchedLabel)
+        : attempts.reduce((best, cur) => (cur.bitErrors / cur.codeLength < best.bitErrors / best.codeLength ? cur : best));
+
+    if (!chosen || !Number.isFinite(chosen.bitErrors) || !Number.isFinite(chosen.codeLength) || chosen.codeLength <= 0) {
+        return null;
+    }
+
+    return { bit_errors: chosen.bitErrors, code_length: chosen.codeLength };
+}
+
+async function reportFailure(reason, metrics = null, scenario = null) {
+    await postJson(root.dataset.verifyUrl, {
+        failure: reason,
+        ...(scenario ? { scenario } : {}),
+        ...(metrics ?? {}),
+    }).catch(() => {});
 }
 
 /** Locks the unlocked secret with this login's bits and stores it, signed with the periocular key. */
@@ -37,6 +57,7 @@ form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const email = form.email.value.trim();
     const pin = form.pin.value;
+    const scenario = form.scenario?.value || 'genuine';
 
     if (!email || !/^\d{6,12}$/.test(pin)) {
         return setStatus('Isi email dan PIN (6–12 digit).');
@@ -46,6 +67,7 @@ form.addEventListener('submit', async (event) => {
     let secret = null;
     let keys = null;
     let challengeIssued = false;
+    let attemptMetrics = null;
 
     try {
         setStatus('Meminta challenge dari server...');
@@ -81,6 +103,7 @@ form.addEventListener('submit', async (event) => {
         }
 
         const result = reproduce(features, options.helper_data);
+        attemptMetrics = bestAttemptMetrics(result.attempts, result.template);
         console.info(
             `Periocular bit errors: ${result.attempts.map((a) => `${a.label} ${a.bitErrors}/${a.codeLength}`).join(', ')}` +
                 (result.template ? `; matched ${result.template}` : '; no match'),
@@ -99,7 +122,12 @@ form.addEventListener('submit', async (event) => {
         keys = deriveKeyPair(secret, pin, options.helper_data.salt);
         const signature = signMessage(buildMessage('login', options.challenge), keys.privateKey);
         challengeIssued = false;
-        const { redirect } = await postJson(root.dataset.verifyUrl, { signature, template: result.template });
+        const { redirect } = await postJson(root.dataset.verifyUrl, {
+            signature,
+            template: result.template,
+            scenario,
+            ...(attemptMetrics ?? {}),
+        });
         const matched = result.attempts.find((attempt) => attempt.label === result.template);
 
         if (matched.bitErrors / matched.codeLength >= PERIOCULAR_CONFIG.fuzzyExtractor.adaptMinBitErrorRate) {
@@ -116,7 +144,7 @@ form.addEventListener('submit', async (event) => {
         console.error(error);
 
         if (challengeIssued && error instanceof PeriocularError) {
-            await reportFailure(error.reason);
+            await reportFailure(error.reason, attemptMetrics, scenario);
         }
 
         setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`);

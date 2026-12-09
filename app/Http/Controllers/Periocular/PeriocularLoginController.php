@@ -29,6 +29,8 @@ class PeriocularLoginController extends Controller
      */
     public const CLIENT_FAILURES = ['not_recognized', 'liveness_failed', 'no_face', 'camera_error', 'poor_capture'];
 
+    public const SCENARIOS = ['genuine', 'impostor', 'spoof'];
+
     public function show(): View
     {
         Session::put('auth_flow_started_at', microtime(true));
@@ -47,6 +49,8 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => 'Akun ini belum mendaftarkan biometrik periokular.'], 422);
         }
 
+        Session::put('auth_flow_started_at', microtime(true));
+
         return response()->json([
             'challenge' => $challenges->issue($request, PeriocularChallenge::PURPOSE_LOGIN, $user->id),
             'helper_data' => $credential->helper_data,
@@ -60,6 +64,9 @@ class PeriocularLoginController extends Controller
             'signature' => ['nullable', 'required_without:failure', 'string', 'regex:/^[0-9a-f]{128}$/'],
             'failure' => ['nullable', 'required_without:signature', Rule::in(self::CLIENT_FAILURES)],
             'template' => ['nullable', 'string', 'max:32', 'regex:/^[a-z0-9-]+$/'],
+            'scenario' => ['nullable', Rule::in(self::SCENARIOS)],
+            'bit_errors' => ['nullable', 'integer', 'min:0', 'max:65535'],
+            'code_length' => ['nullable', 'integer', 'min:1', 'max:65535'],
         ]);
 
         $pending = $challenges->consume($request, PeriocularChallenge::PURPOSE_LOGIN);
@@ -70,8 +77,12 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => 'Challenge kedaluwarsa. Ulangi login.'], 422);
         }
 
+        $scenario = $validated['scenario'] ?? null;
+        $bitErrors = isset($validated['bit_errors']) ? (int) $validated['bit_errors'] : null;
+        $codeLength = isset($validated['code_length']) ? (int) $validated['code_length'] : null;
+
         if (! empty($validated['failure'])) {
-            AuthLog::record($request, 'periocular', 'failed', $user, null, $validated['failure']);
+            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), $validated['failure'], $bitErrors, $codeLength, $scenario);
 
             return response()->json(['message' => 'Login periokular gagal.'], 422);
         }
@@ -79,7 +90,7 @@ class PeriocularLoginController extends Controller
         $message = $challenges->message($request, PeriocularChallenge::PURPOSE_LOGIN, $pending['challenge']);
 
         if (! $verifier->verify($message, $validated['signature'], $credential->public_key)) {
-            AuthLog::record($request, 'periocular', 'failed', $user, null, 'bad_signature');
+            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), 'bad_signature', $bitErrors, $codeLength, $scenario);
 
             return response()->json(['message' => 'Mata atau PIN tidak cocok.'], 422);
         }
@@ -93,7 +104,7 @@ class PeriocularLoginController extends Controller
         $labels = array_column($credential->helper_data['templates'] ?? [], 'label');
         $template = in_array($validated['template'] ?? null, $labels, true) ? 'template:'.$validated['template'] : null;
 
-        AuthLog::record($request, 'periocular', 'success', $user, $this->elapsedMs(), $template);
+        AuthLog::record($request, 'periocular', 'success', $user, $this->elapsedMs(), $template, $bitErrors, $codeLength, $scenario);
 
         return response()->json(['redirect' => route('dashboard')]);
     }

@@ -354,9 +354,62 @@ class PeriocularAuthTest extends TestCase
         [$user] = $this->enrolledUser();
         $this->postJson('/periokular/login/options', ['email' => $user->email]);
 
-        $this->postJson('/periokular/login', ['failure' => 'not_recognized'])->assertUnprocessable();
+        $this->postJson('/periokular/login', [
+            'failure' => 'not_recognized',
+            'scenario' => 'impostor',
+            'bit_errors' => 192,
+            'code_length' => 640,
+        ])->assertUnprocessable();
 
-        $this->assertDatabaseHas('auth_logs', ['user_id' => $user->id, 'method' => 'periocular', 'detail' => 'not_recognized']);
+        $this->assertDatabaseHas('auth_logs', [
+            'user_id' => $user->id,
+            'method' => 'periocular',
+            'status' => 'failed',
+            'detail' => 'not_recognized',
+            'scenario' => 'impostor',
+            'bit_errors' => 192,
+            'code_length' => 640,
+            'ber' => 0.3,
+        ]);
+        $this->assertNotNull(\App\Models\AuthLog::latest('id')->first()->duration_ms);
+    }
+
+    public function test_login_logs_ber_metrics_and_ignores_impossible_bit_errors(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+        $challenge = $this->postJson('/periokular/login/options', ['email' => $user->email])->json('challenge');
+
+        $this->postJson('/periokular/login', [
+            'signature' => $this->sign($key, $this->message('login', $challenge)),
+            'template' => 'default',
+            'bit_errors' => 32,
+            'code_length' => 640,
+        ])->assertOk();
+
+        $this->assertDatabaseHas('auth_logs', [
+            'user_id' => $user->id,
+            'method' => 'periocular',
+            'status' => 'success',
+            'detail' => 'template:default',
+            'bit_errors' => 32,
+            'code_length' => 640,
+            'ber' => 0.05,
+        ]);
+
+        $this->post('/logout');
+        $challenge2 = $this->postJson('/periokular/login/options', ['email' => $user->email])->json('challenge');
+
+        $this->postJson('/periokular/login', [
+            'signature' => $this->sign($key, $this->message('login', $challenge2)),
+            'template' => 'default',
+            'bit_errors' => 999,
+            'code_length' => 640,
+        ])->assertOk();
+
+        $latest = \App\Models\AuthLog::latest('id')->first();
+        $this->assertNull($latest->bit_errors);
+        $this->assertNull($latest->code_length);
+        $this->assertNull($latest->ber);
     }
 
     public function test_rate_limit_is_per_account_so_users_on_one_ip_do_not_block_each_other(): void

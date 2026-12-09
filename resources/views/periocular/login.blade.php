@@ -29,6 +29,14 @@
                     Masuk
                 </button>
             </div>
+            <div class="sm:col-span-3">
+                <label class="block text-xs font-medium text-gray-500" for="scenario">Skenario uji riset (biarkan default jika login biasa)</label>
+                <select id="scenario" name="scenario" class="mt-1 w-full rounded border border-gray-300 text-sm text-gray-700">
+                    <option value="genuine" selected>Pemilik asli (wajah sendiri)</option>
+                    <option value="impostor">Uji penyusup (wajah orang lain)</option>
+                    <option value="spoof">Uji spoofing (foto/video di layar)</option>
+                </select>
+            </div>
         </form>
         <p id="periocular-status" class="mt-3 text-sm text-gray-600" role="status" aria-live="polite"></p>
 

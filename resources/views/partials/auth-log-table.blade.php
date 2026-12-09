@@ -26,6 +26,12 @@
                             @if ($log->detail)
                                 <span class="ml-1 text-xs text-gray-400">{{ $log->detail }}</span>
                             @endif
+                            @if ($log->scenario && $log->scenario !== 'genuine')
+                                <span class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">{{ $log->scenario }}</span>
+                            @endif
+                            @if ($log->ber !== null)
+                                <span class="ml-1 text-xs text-gray-500">BER {{ number_format($log->ber * 100, 1) }}% ({{ $log->bit_errors }}/{{ $log->code_length }})</span>
+                            @endif
                         </td>
                         <td class="py-2 pr-4 text-gray-600">{{ $log->duration_ms ? $log->duration_ms.' ms' : '-' }}</td>
                         <td class="py-2 pr-4 text-gray-400">{{ $log->ip_address }}</td>

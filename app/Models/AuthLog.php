@@ -14,7 +14,11 @@ class AuthLog extends Model
         'method',
         'status',
         'detail',
+        'scenario',
         'duration_ms',
+        'bit_errors',
+        'code_length',
+        'ber',
         'ip_address',
         'user_agent',
     ];
@@ -24,15 +28,30 @@ class AuthLog extends Model
         return $this->belongsTo(User::class);
     }
 
-    public static function record(Request $request, string $method, string $status, ?User $user = null, ?int $durationMs = null, ?string $detail = null): self
-    {
+    public static function record(
+        Request $request,
+        string $method,
+        string $status,
+        ?User $user = null,
+        ?int $durationMs = null,
+        ?string $detail = null,
+        ?int $bitErrors = null,
+        ?int $codeLength = null,
+        ?string $scenario = null,
+    ): self {
+        $hasBer = $bitErrors !== null && $codeLength !== null && $codeLength > 0 && $bitErrors <= $codeLength;
+
         return self::create([
             'user_id' => $user?->id,
             'email_attempted' => $user?->email ?? $request->input('email'),
             'method' => $method,
             'status' => $status,
             'detail' => $detail,
+            'scenario' => $scenario,
             'duration_ms' => $durationMs,
+            'bit_errors' => $hasBer ? $bitErrors : null,
+            'code_length' => $hasBer ? $codeLength : null,
+            'ber' => $hasBer ? round($bitErrors / $codeLength, 6) : null,
             'ip_address' => $request->ip(),
             'user_agent' => (string) $request->userAgent(),
         ]);

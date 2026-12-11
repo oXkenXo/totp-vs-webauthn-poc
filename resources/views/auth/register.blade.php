@@ -28,7 +28,10 @@
                 <div>
                     <label class="block text-sm font-medium">NIM</label>
                     <input type="text" name="nim" value="{{ old('nim') }}" required
-                        class="mt-1 w-full rounded border border-gray-300 focus:border-red-500 focus:ring-red-500">
+                        @class(['mt-1 w-full rounded border focus:border-red-500 focus:ring-red-500', 'border-red-500 bg-red-50' => $errors->has('nim'), 'border-gray-300' => ! $errors->has('nim')])>
+                    @error('nim')
+                        <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                    @enderror
                 </div>
                 <div>
                     <label class="block text-sm font-medium">Kelas</label>
@@ -46,7 +49,10 @@
             <div>
                 <label class="block text-sm font-medium">Email</label>
                 <input type="email" name="email" value="{{ old('email') }}" required
-                    class="mt-1 w-full rounded border border-gray-300 focus:border-red-500 focus:ring-red-500">
+                    @class(['mt-1 w-full rounded border focus:border-red-500 focus:ring-red-500', 'border-red-500 bg-red-50' => $errors->has('email'), 'border-gray-300' => ! $errors->has('email')])>
+                @error('email')
+                    <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
+                @enderror
             </div>
 
             <div>

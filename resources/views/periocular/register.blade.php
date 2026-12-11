@@ -3,14 +3,14 @@
         <a href="{{ route('account.security') }}" class="text-sm text-gray-400 hover:underline">&larr; Kembali ke Keamanan Akun</a>
     </div>
 
-    <div id="periocular-register" class="mx-auto max-w-2xl rounded-lg border bg-white p-6 shadow-sm"
+    <div id="periocular-register" class="mx-auto max-w-2xl rounded-lg border bg-white p-4 shadow-sm sm:p-6"
         data-options-url="{{ route('periocular.register.options') }}"
         data-store-url="{{ route('periocular.register.store') }}"
         data-done-url="{{ route('account.security') }}">
         @include('partials.research-warning')
 
         <h1 class="mb-1 text-lg font-semibold text-red-700">Daftarkan Biometrik Periokular</h1>
-        <p class="mb-4 text-sm text-gray-500">
+        <p class="mb-4 text-sm text-gray-600">
             Kamera membaca area sekitar mata. Semua pemrosesan terjadi di perangkat ini: server hanya menerima kunci publik
             dan data bantu, tidak pernah gambar mata, PIN, atau kunci privat.
         </p>
@@ -47,7 +47,6 @@
                 </span>
             </label>
         </form>
-        <p id="periocular-status" class="mt-3 text-sm text-gray-600" role="status" aria-live="polite"></p>
     </div>
 
     @vite('resources/js/periocular/register.js')

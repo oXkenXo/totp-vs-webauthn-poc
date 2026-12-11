@@ -34,9 +34,9 @@ export const PERIOCULAR_CONFIG = {
         oversample: 1.5, // collect this many times more good frames, then keep only the sharpest
         stagePauseMs: 3000,
         conditionPauseMs: 8000, // time to take glasses off between the two enrollment conditions
-        settleMs: 1000, // after the camera starts, so its auto exposure can settle
+        settleMs: 600, // after the camera starts, so its auto exposure can settle
         faceWaitMs: 20000, // how long to wait for the face to sit in the oval before the blink challenge
-        frameIntervalMs: 90,
+        frameIntervalMs: 70,
         maxCaptureMs: 20000, // per stage
         maxBlinkScore: 0.3, // frames are only kept while the eyeBlink score is below this (eyes open)
     },
@@ -46,25 +46,25 @@ export const PERIOCULAR_CONFIG = {
     quality: {
         maxYawDeg: 20, // RESEARCH: head turned left/right
         maxPitchDeg: 20, // RESEARCH: head tilted up/down
-        minBrightness: 0.12, // mean crop luminance in [0, 1]; darker crops are mostly sensor noise
-        maxBrightness: 0.92, // brighter crops are washed out
-        maxLightImbalance: 0.4, // |left - right| / (left + right) of the crop; above this one side is in shadow
-        maxMotion: 0.04, // eye-centre movement between frames, as a fraction of the eye-corner span
+        minBrightness: 0.07, // mean crop luminance in [0, 1]; relaxed for dim rooms and low-res laptop cams
+        maxBrightness: 0.94, // brighter crops are washed out
+        maxLightImbalance: 0.5, // |left - right| / (left + right) of the crop; above this one side is in shadow
+        maxMotion: 0.05, // eye-centre movement between frames, as a fraction of the eye-corner span
         // Oval guide on the video, as fractions of the video size. The nose tip must sit near its
         // centre and the eye-corner span must be within range, so every crop has a similar scale.
-        guide: { centerX: 0.5, centerY: 0.5, maxOffset: 0.12, minEyeSpan: 0.1, maxEyeSpan: 0.3 },
+        guide: { centerX: 0.5, centerY: 0.5, maxOffset: 0.16, minEyeSpan: 0.08, maxEyeSpan: 0.38 },
     },
 
     // Random movement challenge + flatness check (see liveness.js). Movements are measured as how far
     // the nose tip moves from its frontal position, in eye-corner spans.
     liveness: {
-        steps: 3, // RESEARCH: movements per challenge, picked at random from 5 (60 possible orders)
-        stepTimeoutMs: 6000, // each movement must happen within this time after it is asked for
-        centerTimeoutMs: 6000, // time to face the camera again between movements
-        turnThreshold: 0.15, // RESEARCH: nose shift counted as a left/right turn (~15 degrees)
-        pitchThreshold: 0.1, // RESEARCH: nose shift counted as looking up/down
-        centerThreshold: 0.07, // back within this of the frontal position counts as facing the camera
-        wrongMovementFactor: 1.4, // a different movement this much past its threshold fails the step
+        steps: 2, // RESEARCH: 1 left/right turn (for 3D flatness check) + 1 random action for faster UX
+        stepTimeoutMs: 8000, // each movement must happen within this time after it is asked for
+        centerTimeoutMs: 8000, // time to face the camera again between movements
+        turnThreshold: 0.12, // RESEARCH: nose shift counted as a left/right turn (~12 degrees)
+        pitchThreshold: 0.085, // RESEARCH: nose shift counted as looking up/down
+        centerThreshold: 0.1, // back within this of the frontal position counts as facing the camera
+        wrongMovementFactor: 1.8, // a different movement this much past its threshold fails the step
         // RESEARCH: below this flatness residual (eye-corner spans) the "head" moved like a flat
         // picture. Synthetic test: flat picture ~0.005, real head turned 15 degrees ~0.07.
         minFlatnessResidual: 0.012,

@@ -1,5 +1,5 @@
 <x-layout title="Masuk dengan Periokular">
-    <div id="periocular-login" class="mx-auto max-w-2xl rounded-lg border bg-white p-6 shadow-sm"
+    <div id="periocular-login" class="mx-auto max-w-2xl rounded-lg border bg-white p-4 shadow-sm sm:p-6"
         data-options-url="{{ route('periocular.login.options') }}"
         data-verify-url="{{ route('periocular.login.verify') }}"
         data-adapt-options-url="{{ route('periocular.templates.options') }}"
@@ -7,8 +7,8 @@
         @include('partials.research-warning')
 
         <h1 class="mb-1 text-lg font-semibold text-red-700">Masuk dengan Biometrik Periokular</h1>
-        <p class="mb-4 text-sm text-gray-500">
-            Isi email dan PIN, lalu tatap kamera. Kunci privat dibuat ulang dari mata + PIN di perangkat ini, dipakai sekali, lalu dihapus.
+        <p class="mb-4 text-sm text-gray-600">
+            Isi email dan PIN, lalu tatap kamera. Ikuti 2 gerakan singkat di atas kamera, lalu tatap lurus untuk verifikasi.
         </p>
 
         @include('periocular.partials.camera')
@@ -38,9 +38,8 @@
                 </select>
             </div>
         </form>
-        <p id="periocular-status" class="mt-3 text-sm text-gray-600" role="status" aria-live="polite"></p>
 
-        <p class="mt-4 text-center text-sm text-gray-500">
+        <p class="mt-4 text-center text-sm text-gray-600">
             <a href="{{ route('login') }}" class="text-red-700 hover:underline">Kembali ke metode login lain</a>
         </p>
     </div>

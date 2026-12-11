@@ -5,7 +5,7 @@
 // from another side): that condition is then learned as an extra template for next time.
 
 import { PERIOCULAR_CONFIG } from './config.js';
-import { EyeCamera, PeriocularError, captureEyeCrops, runLivenessChallenge, waitForFace } from './camera.js';
+import { EyeCamera, PeriocularError, captureEyeCrops, playChime, runLivenessChallenge, waitForFace } from './camera.js';
 import { createFeatureExtractor } from './features.js';
 import { addTemplate, reproduce, templateDigest } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
@@ -16,7 +16,16 @@ const form = document.getElementById('periocular-form');
 const statusEl = document.getElementById('periocular-status');
 const button = document.getElementById('periocular-start');
 const camera = new EyeCamera(document.getElementById('periocular-video'), document.getElementById('periocular-overlay'));
-const setStatus = (text) => (statusEl.textContent = text);
+const STATUS_TONES = {
+    info: 'border-gray-200 bg-gray-50 text-gray-800',
+    active: 'border-blue-200 bg-blue-50 text-blue-900',
+    ok: 'border-green-300 bg-green-50 text-green-800',
+    error: 'border-red-300 bg-red-50 text-red-800',
+};
+const setStatus = (text, tone = 'active') => {
+    statusEl.textContent = text;
+    statusEl.className = `mb-3 rounded-lg border px-4 py-3 text-center text-base font-semibold transition-colors sm:text-lg ${STATUS_TONES[tone] ?? STATUS_TONES.info}`;
+};
 
 function bestAttemptMetrics(attempts, matchedLabel = null) {
     if (!Array.isArray(attempts) || attempts.length === 0) {
@@ -138,7 +147,9 @@ form.addEventListener('submit', async (event) => {
             );
         }
 
-        setStatus('Berhasil masuk. Kunci privat sudah dihapus dari perangkat ini.');
+        playChime('success');
+        setStatus('Berhasil masuk! Kunci privat sudah dihapus dari perangkat ini.', 'ok');
+        form.pin.value = '';
         window.location.href = redirect;
     } catch (error) {
         console.error(error);
@@ -147,11 +158,10 @@ form.addEventListener('submit', async (event) => {
             await reportFailure(error.reason, attemptMetrics, scenario);
         }
 
-        setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`);
+        setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');
         button.disabled = false;
     } finally {
         camera.stop();
         wipe(secret, keys?.privateKey);
-        form.pin.value = '';
     }
 });

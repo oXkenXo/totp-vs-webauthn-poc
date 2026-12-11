@@ -18,7 +18,41 @@ const NOSE_TIP = 1;
 const GUIDE_COLORS = { idle: 'rgba(255, 255, 255, 0.7)', ok: '#22c55e', bad: '#ef4444' };
 
 // Closer than this (eye-corner distance in pixels) is required for a usable crop.
-const MIN_EYE_DISTANCE_PX = 60;
+// Lowered to 44px so 480p/720p laptop webcams work at a comfortable sitting distance.
+const MIN_EYE_DISTANCE_PX = 44;
+
+let audioCtx = null;
+
+/** Plays a lightweight Face ID–style chime using Web Audio API (no external audio files). */
+export function playChime(type = 'step') {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        audioCtx ??= new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+        }
+
+        const now = audioCtx.currentTime;
+        const notes = type === 'success' ? [880, 1318.5] : [1046.5];
+
+        notes.forEach((freq, i) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + i * 0.09);
+            gain.gain.setValueAtTime(0.0001, now + i * 0.09);
+            gain.gain.exponentialRampToValueAtTime(0.12, now + i * 0.09 + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.09 + 0.16);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now + i * 0.09);
+            osc.stop(now + i * 0.09 + 0.17);
+        });
+    } catch {
+        // Ignore audio failures (e.g. autoplay policy or unsupported environment).
+    }
+}
 
 const degrees = (radians) => (radians * 180) / Math.PI;
 
@@ -273,9 +307,9 @@ export class EyeCamera {
         }
 
         const { centerX, centerY, minEyeSpan, maxEyeSpan } = PERIOCULAR_CONFIG.quality.guide;
-        // A face is roughly 2.2 outer-eye-corner spans wide and 1.35 times as tall as it is wide.
-        const radiusX = (((minEyeSpan + maxEyeSpan) / 2) * w * 2.2) / 2;
-        const radiusY = Math.min(radiusX * 1.35, h * 0.46);
+        // A face is roughly 2.2 outer-eye-corner spans wide and 1.32 times as tall as it is wide.
+        const radiusX = Math.min((((minEyeSpan + maxEyeSpan) / 2) * w * 2.1) / 2, w * 0.4);
+        const radiusY = Math.min(radiusX * 1.32, h * 0.44);
 
         ctx.save();
         ctx.strokeStyle = GUIDE_COLORS[this.guideState];
@@ -295,7 +329,7 @@ export class EyeCamera {
 export async function waitForFace(camera, onStatus) {
     const { faceWaitMs } = PERIOCULAR_CONFIG.capture;
     const deadline = performance.now() + faceWaitMs;
-    const steadyFramesNeeded = 5;
+    const steadyFramesNeeded = 3;
     let steadyFrames = 0;
     let lastMessage = null;
 
@@ -327,7 +361,7 @@ export async function waitForFace(camera, onStatus) {
             }
         }
 
-        await sleep(100);
+        await sleep(70);
     }
 
     camera.showGuide('idle');
@@ -435,6 +469,7 @@ export async function runLivenessChallenge(camera, onStatus) {
         }
 
         camera.showGuide('ok');
+        playChime('step');
 
         if (index < challenge.length - 1 || action !== 'blink') {
             await returnToCenter(frame, baseline, w, h, onStatus);
@@ -445,7 +480,8 @@ export async function runLivenessChallenge(camera, onStatus) {
         throw new PeriocularError('liveness_failed', 'Wajah terlihat datar seperti foto atau layar. Gunakan wajah asli di depan kamera.');
     }
 
-    onStatus('Gerakan selesai.');
+    onStatus('Verifikasi wajah berhasil! Tatap kamera sebentar...');
+    playChime('step');
 }
 
 /** Waits until the user faces the camera again, so the next movement starts from the front. */
@@ -464,7 +500,7 @@ async function returnToCenter(frame, baseline, w, h, onStatus) {
             const offCenter = Math.max(Math.abs(moved.left), Math.abs(moved.up));
             steady = offCenter < centerThreshold && result.blink < PERIOCULAR_CONFIG.liveness.openThreshold ? steady + 1 : 0;
 
-            if (steady >= 4) {
+            if (steady >= 2) {
                 return;
             }
         }

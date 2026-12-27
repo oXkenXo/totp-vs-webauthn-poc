@@ -57,7 +57,8 @@ Route::middleware('auth')->group(function () {
     Route::post('periokular/register', [PeriocularRegisterController::class, 'store'])->middleware('throttle:periocular')->name('periocular.register.store');
     Route::delete('periokular', [PeriocularRegisterController::class, 'destroy'])->name('periocular.destroy');
 
-    // Adaptive enrollment right after a periocular login, signed with the periocular key.
+    // Extra templates, signed with the periocular key: recorded on purpose, or learned right after a periocular login.
+    Route::get('periokular/tambah', [PeriocularTemplateController::class, 'create'])->name('periocular.templates.create');
     Route::post('periokular/templates/options', [PeriocularTemplateController::class, 'options'])->middleware('throttle:periocular')->name('periocular.templates.options');
     Route::post('periokular/templates', [PeriocularTemplateController::class, 'store'])->middleware('throttle:periocular')->name('periocular.templates.store');
 });

@@ -72,8 +72,9 @@ export const PERIOCULAR_CONFIG = {
         openThreshold: 0.2, // score counted as "eyes open again" when counting blinks
     },
 
-    // Feature-level fusion of LCN grid + CLAHE grid + LBP (see features.js). Must stay identical to
-    // GRID_*, LCN_*, CLAHE_*, LBP_* and FUSION_WEIGHTS in research/evaluate.py.
+    // Descriptors of the eye region (see features.js). The first four must stay identical to GRID_*,
+    // LCN_*, CLAHE_*, LBP_* and FUSION_WEIGHTS in research/evaluate.py; texture and edges to
+    // LBP_RADII, LBP_CELLS and HOG_* in research/eval_features.py and website_transform.py.
     features: {
         grid: { width: 48, height: 24 }, // low-resolution grid of the LCN and CLAHE parts
         lcn: { radius: 3, epsilon: 0.05, clip: 3 }, // RESEARCH: window = (2 x radius + 1) grid cells
@@ -82,19 +83,29 @@ export const PERIOCULAR_CONFIG = {
         // RESEARCH: weights of the three parts (sum to 1). LBP gets a 3x3 blur first: on its own it
         // fails in a dark, noisy room, and unblurred it drags the fusion down.
         fusion: { lcn: 0.5, clahe: 0.2, lbp: 0.3 },
+        texture: { cellsX: 8, cellsY: 4, radii: [1, 2, 3] }, // LBP again, at three scales
+        edges: { cell: 8, bins: 9, clip: 0.2 },
     },
 
+    // Fitted matrix applied to the descriptors (see transform.js). `research/website_transform.py
+    // --export` writes the file and prints its hash. Enrollments made with another file stop matching.
+    transform: {
+        url: '/models/periocular_transform.bin',
+        sha256: '13664dd7b296b2fff9e4935c49a9e96c0953353cd46b36cf90eb220cb5bc251e',
+    },
+
+    // How long the device that enrolled may keep the encrypted secret, so more recordings can be added
+    // on other days (see device-secret.js). Only when the user agrees.
+    enrollmentWindowDays: 14,
+
     fuzzyExtractor: {
-        scheme: 'simhash-repetition-soft-v2',
-        // Random hyperplanes; each account keeps the ones its own eyes are most stable on. Doubling
-        // this from 1024 cut the login bit error rate by about a factor of three in simulation.
-        projectionCount: 2048,
-        secretBits: 128, // length of the random secret the key is derived from
-        repetition: 5, // RESEARCH: each secret bit is spread over this many feature bits (corrects up to 2 flips)
+        scheme: 'simhash-hadamard-rs-v3', // the code itself is fixed in error-correction.js
+        // Random hyperplanes; each account keeps the 4096 its own eyes are most stable on.
+        projectionCount: 8192,
         projectionSeed: 20261119,
         // RESEARCH: a successful login with at least this share of bit errors came from a condition
         // the templates do not cover well (another room, light from another side), so it is learned
-        // as an extra template. Real logins: same place ~2-7%, new place that still worked ~7%.
-        adaptMinBitErrorRate: 0.04,
+        // as an extra template. The code gives up at 35-40%; not yet measured with a camera.
+        adaptMinBitErrorRate: 0.2,
     },
 };

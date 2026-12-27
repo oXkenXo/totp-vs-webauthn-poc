@@ -72,8 +72,20 @@ ke `public/models/`.
    Ini hanya untuk pembanding di laporan: website selalu memakai gabungan LCN + CLAHE + LBP.
    Kalau model CNN terbukti lebih baik, ia bisa ditambahkan sebagai bagian keempat gabungan itu.
 
-4. **Pilih parameter**: kalau hasil terbaik memakai panjang kode pengulangan selain 5, ubah
-   `fuzzyExtractor.repetition` di `resources/js/periocular/config.js`.
+4. **Transformasi website**: website memakai fitur yang lebih kaya, satu matriks perataan, dan kode
+   Hadamard + Reed-Solomon. Matriksnya dihitung dari foto LFW (butuh `crops.npz` dan `crops_latar.npz`
+   dari `eval_dataset.py` dan `eval_features.py --build-background`):
+
+   ```bash
+   python -I website_transform.py --export     # menulis public/models/periocular_transform.bin
+   python -I website_transform.py --parity 0   # lalu 1: data uji per separuh orang
+   node eval_website.mjs 0                     # lalu 1: kode website yang asli dijalankan di LFW
+   python -I eval_sessions.py 0                # lalu 1 dan sum: cara menggabungkan beberapa sesi pendaftaran
+   node eval_website.mjs 0 4                   # lalu 1: 4 sesi digabung, dengan kode website yang asli
+   ```
+
+   `--export` mencetak hash yang harus disalin ke `transform.sha256` di `config.js`. Setelah itu semua
+   akun harus mendaftar ulang. `evaluate.py` masih memakai kode pengulangan versi lama, sebagai pembanding.
 
 ## Harus tetap sama dengan website
 
@@ -85,4 +97,6 @@ ke `public/models/`.
 | Normalisasi kontras lokal | `evaluate.py` (`LCN_*`, `local_contrast_normalize`) | `config.js` (`features.lcn`), `features.js` |
 | CLAHE dan LBP | `evaluate.py` (`CLAHE_*`, `LBP_*`, `clahe`, `lbp_histogram`) | `config.js` (`features.clahe`, `features.lbp`), `descriptors.js` |
 | Batas sudut kepala dan kecerahan | `periocular_crop.py` (`QUALITY_*`, `head_pose`) | `config.js` (`quality`), `camera.js` |
-| Skema fuzzy extractor | `evaluate.py` (`FuzzyExtractor`) | `fuzzy-extractor.js` |
+| Histogram tekstur dan arah tepi | `website_transform.py` (`texture_histogram`, `edge_histogram`) | `config.js` (`features.texture`, `features.edges`), `descriptors.js` |
+| Matriks perataan | `website_transform.py` (`fit`, `pack`) | `config.js` (`transform`), `transform.js` |
+| Skema fuzzy extractor | `website_transform.py` (`attempts`, `website_planes`) | `fuzzy-extractor.js`, `error-correction.js` |

@@ -6,14 +6,17 @@
 // 1. SimHash: each feature vector is projected onto fixed random hyperplanes; the sign of each
 //    projection is one bit. Similar vectors give mostly identical bits.
 // 2. Enrollment keeps only the most stable bits (largest margin across the enrollment frames).
-// 3. Fuzzy commitment: a random secret is encoded with a repetition code and XOR-ed with those
-//    bits. The result (the "commitment") is public helper data; on its own it reveals neither
-//    the secret nor the bits.
-// 4. Login: fresh bits XOR commitment = codeword with a few flipped bits. Soft-decision decoding
-//    corrects them: in each repetition group every bit votes with the login's confidence in it
-//    (|mean| / std of its projection over the login frames), so bits that sit right at the
-//    boundary cannot outvote the clear ones. In simulation at the error rates seen in real
-//    logins this cut the false reject rate from ~38% to ~8%, with no impostor accepted.
+// 3. Fuzzy commitment: a random secret is encoded with an error-correcting code (see
+//    error-correction.js) and XOR-ed with those bits. The result (the "commitment") is helper data.
+// 4. Login: fresh bits XOR commitment = codeword with flipped bits. Soft-decision decoding corrects
+//    them: every bit counts by how far the login's projection is from zero, so bits that sit right
+//    at the boundary cannot outvote the clear ones.
+// 5. An account with several templates (other light, other days) first tries each one; if none opens,
+//    the evidence of all of them is added up. They lock the same secret, so every template votes on
+//    the same code bits, and errors that differ from day to day cancel out.
+//
+// On LFW (news photos, one photo per login, enrollment from 5 photos) this rejects about 29% of
+// owners and lets in about 0.08% of others; the previous version rejected 74.5% and let in 1.15%.
 //
 // The secret never leaves the browser. It is combined with the PIN in keys.js.
 
@@ -21,6 +24,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { bytesToHex, hexToBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { PERIOCULAR_CONFIG } from './config.js';
+import { CODE_LENGTH, DATA_BYTES, decodeSecret, encodeSecret } from './error-correction.js';
 
 /** Small deterministic PRNG so every browser builds the same hyperplanes from the seed. */
 function mulberry32(seed) {
@@ -37,7 +41,7 @@ function mulberry32(seed) {
 }
 
 /** Gaussian hyperplane values, always in the same order (Box-Muller gives them in cos/sin pairs). */
-function gaussianStream(seed) {
+export function gaussianStream(seed) {
     const random = mulberry32(seed);
     let spare = null;
 
@@ -60,7 +64,7 @@ function gaussianStream(seed) {
 
 /**
  * Mean and spread of several feature vectors' projections onto each hyperplane. Rows are generated
- * one at a time instead of keeping the whole matrix (2048 x 4192 floats would be 34 MB). With
+ * one at a time instead of keeping the whole matrix (8192 x 512 floats would be 16 MB). With
  * `onlyIndices`, rows that are not needed are still generated (to keep the sequence) but skipped.
  */
 function averageProjections(featureSamples, seed, count, onlyIndices = null) {
@@ -116,31 +120,29 @@ const unpackBits = (bytes, length) => Array.from({ length }, (_, i) => (bytes[i 
 const checkValue = (salt, secret) => bytesToHex(hmac(sha256, salt, secret).slice(0, 16));
 
 /** One template: the most stable bits of one condition (e.g. with glasses), locking the shared secret. */
-function makeTemplate(label, featureSamples, secretBitList) {
-    const { scheme, projectionCount, secretBits, repetition, projectionSeed } = PERIOCULAR_CONFIG.fuzzyExtractor;
-    const codeLength = secretBits * repetition;
+function makeTemplate(label, featureSamples, secret) {
+    const { scheme, projectionCount, projectionSeed } = PERIOCULAR_CONFIG.fuzzyExtractor;
     const { mean, std } = averageProjections(featureSamples, projectionSeed, projectionCount);
 
     // Keep the hyperplanes the eyes sit furthest from (relative to frame-to-frame jitter).
     const indices = mean
         .map((m, p) => ({ p, reliability: Math.abs(m) / (std[p] + 1e-6) }))
         .sort((a, b) => b.reliability - a.reliability)
-        .slice(0, codeLength)
+        .slice(0, CODE_LENGTH)
         .map(({ p }) => p)
         .sort((a, b) => a - b);
 
-    const featureBits = indices.map((p) => (mean[p] > 0 ? 1 : 0));
-    const codeword = secretBitList.flatMap((bit) => Array(repetition).fill(bit));
+    const codeword = Array.from(encodeSecret(secret));
 
     return {
         label,
         scheme,
         projectionSeed,
         projectionCount,
-        secretBits,
-        repetition,
+        secretBits: DATA_BYTES * 8,
+        codeLength: CODE_LENGTH,
         indices,
-        commitment: bytesToHex(packBits(codeword.map((bit, i) => bit ^ featureBits[i]))),
+        commitment: bytesToHex(packBits(codeword.map((bit, i) => bit ^ (mean[indices[i]] > 0 ? 1 : 0)))),
     };
 }
 
@@ -153,15 +155,7 @@ function makeTemplate(label, featureSamples, secretBitList) {
  * @returns {{secret: Uint8Array, helper: {salt: string, check: string, templates: object[]}, stats: object}}
  */
 export function enroll(conditions) {
-    const { projectionCount, secretBits, repetition } = PERIOCULAR_CONFIG.fuzzyExtractor;
-    const codeLength = secretBits * repetition;
-
-    if (codeLength > projectionCount) {
-        throw new Error(`secretBits x repetition (${codeLength}) must not exceed projectionCount (${projectionCount}).`);
-    }
-
-    const secret = randomBytes(secretBits / 8);
-    const secretBitList = unpackBits(secret, secretBits);
+    const secret = randomBytes(DATA_BYTES);
     const salt = randomBytes(16);
 
     return {
@@ -169,9 +163,9 @@ export function enroll(conditions) {
         helper: {
             salt: bytesToHex(salt),
             check: checkValue(salt, secret),
-            templates: conditions.map(({ label, features }) => makeTemplate(label, features, secretBitList)),
+            templates: conditions.map(({ label, features }) => makeTemplate(label, features, secret)),
         },
-        stats: { frames: conditions.reduce((n, c) => n + c.features.length, 0), keptBits: codeLength },
+        stats: { frames: conditions.reduce((n, c) => n + c.features.length, 0), keptBits: CODE_LENGTH },
     };
 }
 
@@ -181,9 +175,7 @@ export function enroll(conditions) {
  * match closely. Only possible right after a successful unlock, because it needs the secret.
  */
 export function addTemplate(secret, label, featureSamples) {
-    const { secretBits } = PERIOCULAR_CONFIG.fuzzyExtractor;
-
-    return makeTemplate(label, featureSamples, unpackBits(secret, secretBits));
+    return makeTemplate(label, featureSamples, secret);
 }
 
 /** Fingerprint of a template's content, signed together with it. Same as PeriocularTemplates::digest(). */
@@ -191,44 +183,53 @@ export function templateDigest(template) {
     return bytesToHex(sha256(utf8ToBytes(`${template.indices.join(',')}:${template.commitment}`)));
 }
 
-/** Soft-decision decoding of one template; returns the candidate secret and the bit errors seen. */
-function decodeTemplate(projections, template) {
-    const { secretBits, repetition, indices } = template;
-    const codeLength = secretBits * repetition;
-    const { mean, std } = projections;
-    const confidence = indices.map((p) => Math.abs(mean[p]) / (std[p] + 1e-6));
-    const commitment = unpackBits(hexToBytes(template.commitment), codeLength);
-    const noisyCodeword = commitment.map((bit, i) => bit ^ (mean[indices[i]] > 0 ? 1 : 0));
-    const secretBitList = [];
-    let bitErrors = 0;
+/** Positive where commitment XOR login bit is 0; the size is the login's certainty about the bit. */
+export function softBits(mean, { indices, commitment }) {
+    const bits = unpackBits(hexToBytes(commitment), indices.length);
 
-    for (let b = 0; b < secretBits; b++) {
-        let vote = 0;
-
-        for (let i = b * repetition; i < (b + 1) * repetition; i++) {
-            vote += noisyCodeword[i] ? confidence[i] : -confidence[i];
-        }
-
-        const bit = vote > 0 ? 1 : 0;
-        secretBitList.push(bit);
-
-        for (let i = b * repetition; i < (b + 1) * repetition; i++) {
-            bitErrors += noisyCodeword[i] !== bit ? 1 : 0;
-        }
-    }
-
-    return { secret: packBits(secretBitList), bitErrors, codeLength };
+    return Float64Array.from(indices, (p, i) => (bits[i] ? mean[p] : -mean[p]));
 }
 
 /**
- * Login: tries every template and returns the secret from the first one whose result passes the
- * check value, or null when none does (eyes too different, or someone else).
+ * Decodes the soft bits of one template, or the sum over several. `bitErrors` is the distance to the
+ * decoded codeword; when decoding fails (secret null) it is measured to the nearest block patterns,
+ * which is lower than the real number of errors: about 40% instead of 50% for someone else.
+ */
+export function decodeSoftBits(soft) {
+    const { secret, codeword } = decodeSecret(soft);
+    const bitErrors = codeword.reduce((sum, bit, i) => sum + ((soft[i] < 0 ? 1 : 0) ^ bit), 0);
+
+    return { secret, bitErrors, codeLength: soft.length };
+}
+
+/** Whether this is the secret that the helper data locks. */
+export const opensHelper = (secret, helper) => checkValue(hexToBytes(helper.salt), secret) === helper.check;
+
+/** Label of the attempt that adds up all templates. */
+export const COMBINED = 'combined';
+
+/**
+ * Login: tries every template, then all of them together, and returns the first secret that passes
+ * the check value, or null when none does (eyes too different, or someone else).
  * @returns {{secret: ?Uint8Array, template: ?string, attempts: {label: string, bitErrors: number, codeLength: number}[]}}
  */
 export function reproduce(featureSamples, helper) {
-    const salt = hexToBytes(helper.salt);
     const projectionsBySetup = new Map();
     const attempts = [];
+    const softByTemplate = [];
+
+    const attempt = (label, soft) => {
+        const { secret, bitErrors, codeLength } = decodeSoftBits(soft);
+        attempts.push({ label, bitErrors, codeLength });
+
+        if (secret && opensHelper(secret, helper)) {
+            return { secret, template: label, attempts };
+        }
+
+        secret?.fill(0);
+
+        return null;
+    };
 
     for (const template of helper.templates) {
         const setup = `${template.projectionSeed}:${template.projectionCount}`;
@@ -245,15 +246,20 @@ export function reproduce(featureSamples, helper) {
             projectionsBySetup.set(setup, averageProjections(featureSamples, template.projectionSeed, template.projectionCount, needed));
         }
 
-        const { secret, bitErrors, codeLength } = decodeTemplate(projectionsBySetup.get(setup), template);
-        attempts.push({ label: template.label, bitErrors, codeLength });
+        const soft = softBits(projectionsBySetup.get(setup).mean, template);
+        const opened = attempt(template.label, soft);
 
-        if (checkValue(salt, secret) === helper.check) {
-            return { secret, template: template.label, attempts };
+        if (opened) {
+            return opened;
         }
 
-        secret.fill(0);
+        softByTemplate.push(soft);
     }
 
-    return { secret: null, template: null, attempts };
+    const combined =
+        softByTemplate.length > 1
+            ? attempt(COMBINED, softByTemplate[0].map((_, i) => softByTemplate.reduce((sum, soft) => sum + soft[i], 0)))
+            : null;
+
+    return combined ?? { secret: null, template: null, attempts };
 }

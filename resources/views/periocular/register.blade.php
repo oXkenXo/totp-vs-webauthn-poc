@@ -46,6 +46,13 @@
                     <strong>tanpa kacamata</strong>, supaya login bisa dengan atau tanpa kacamata.
                 </span>
             </label>
+            <label class="flex items-start gap-2 text-sm text-gray-600 sm:col-span-3">
+                <input id="remember" name="remember" type="checkbox" checked class="mt-0.5 rounded border-gray-300">
+                <span>
+                    Percayai perangkat ini: login mata tanpa password selama {{ \App\Services\PeriocularDevice::TRUST_DAYS }} hari, dan bisa menambah
+                    rekaman selama 14 hari (kunci pendaftaran disimpan terenkripsi di browser ini, tanpa PIN). <strong>Hilangkan centang di perangkat bersama.</strong>
+                </span>
+            </label>
         </form>
     </div>
 

@@ -59,24 +59,25 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
 
 - Semua pemrosesan biometrik jalan **di browser** (`resources/js/periocular/`): kamera dan deteksi mata
   (MediaPipe), fitur mata, fuzzy extractor, dan kunci ECDSA P-256.
-- Fitur mata: satu metode, gabungan (feature-level fusion) LCN 50% + CLAHE 20% + LBP 30%, dengan blur 3x3
-  sebelum LBP supaya tahan noise kamera di ruangan gelap. Bobot dan parameternya di `features` pada `config.js`;
-  mengubahnya membuat user harus daftar ulang. Perbandingan tiap komponen untuk laporan dibuat di `research/`.
+- Fitur mata: gabungan LCN 50% + CLAHE 20% + LBP 30% (blur 3x3 sebelum LBP supaya tahan noise), histogram tekstur,
+  dan arah tepi, dirata-rata dengan bayangan cerminnya. Satu matriks yang dihitung dari foto LFW
+  (`public/models/periocular_transform.bin`) lalu meratakan variasi dalam-orang. Kode koreksinya Hadamard +
+  Reed-Solomon, 4.096 bit. Parameternya di `config.js`; mengubahnya membuat user harus daftar ulang. Perbandingan tiap komponen untuk laporan dibuat di `research/`.
 - Hanya frame dengan wajah menghadap kamera (sudut kepala ±20°) dan kecerahan cukup yang dipakai; selain itu
   user diberi petunjuk di layar. Batasnya ada di `quality` pada `config.js`.
 - Kacamata mengubah area mata jauh lebih besar daripada cahaya (uji nyata: bit error 4% → 19% saat kacamata
   dilepas). Dengan centang "Saya kadang memakai kacamata", mata direkam pakai dan tanpa kacamata: dua template
   (`helper_data.templates`) mengunci kunci yang sama, dan login mencoba keduanya. `auth_logs.detail` mencatat
   template yang cocok (`template:glasses` / `template:no-glasses`).
-- **Akun belajar tempat baru (adaptive template)**: login yang berhasil dengan bit error ≥ 4% (tempat lain,
+- **Akun belajar tempat baru (adaptive template)**: login yang berhasil dengan bit error ≥ 20% (tempat lain,
   arah cahaya lain) disimpan sebagai template tambahan `adapt-N` dari frame login itu, mengunci rahasia yang
   sama. Template ditandatangani kunci periokular bersama sidiknya (`/periokular/templates`), jadi hanya pemilik
   kunci yang bisa menambah. Maksimal 4 template per akun; template pendaftaran tidak pernah diganti, template
   belajar yang paling lama yang diganti (`auth_logs` metode `periocular-adapt`). Simulasi tempat yang cukup
   berbeda: 1/10 login berhasil sebelum belajar, 10/10 setelah satu login berhasil dipelajari. Tempat yang
   sangat berbeda (login pertama di sana selalu gagal) tetap perlu daftar ulang.
-- **Cek wajah hidup tanpa model** (`liveness.js`): saat daftar dan login, user diminta 3 gerakan acak dari 5
-  (toleh kiri/kanan, lihat atas/bawah, kedip; 60 kemungkinan urutan) dengan batas waktu, jadi video yang
+- **Cek wajah hidup tanpa model** (`liveness.js`): saat daftar dan login, user diminta 2 gerakan
+  (satu toleh kiri/kanan dan satu gerakan acak lain: toleh, lihat atas/bawah, atau kedip) dengan batas waktu, jadi video yang
   direkam sebelumnya dan disodorkan ke kamera tidak bisa mengikuti urutannya. Saat menoleh, titik wajah
   dicek apakah bergerak seperti kepala 3D atau seperti gambar datar (foto/layar yang dimiringkan), tanpa
   kamera inframerah. Uji serangan "rekam wajah di HP lalu sodorkan" dicatat di `auth_logs` sebagai
@@ -84,6 +85,12 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
 - Kunci privat dibuat ulang dari mata + PIN setiap login, dipakai untuk satu tanda tangan, lalu dihapus.
 - Server hanya menyimpan **kunci publik** dan **helper data** (`periocular_credentials`) dan memverifikasi
   tanda tangan (`App\Services\EcdsaVerifier`). Gambar mata, fitur, PIN, dan kunci privat tidak pernah dikirim.
+- **Data bantu tidak diberikan ke orang yang cuma tahu email.** Data itu bisa dipakai menebak mata tanpa batas di
+  luar website, jadi `/periokular/login/options` meminta password akun, kecuali dari perangkat tepercaya
+  (`App\Services\PeriocularDevice`: cookie terenkripsi 90 hari per akun, batal kalau daftar ulang).
+- **Kunci akun** (`App\Services\LoginLockout`): 10 password salah atau 5 tanda tangan salah (PIN keliru) mengunci
+  akun 15 menit dari semua alamat IP. Perangkat tepercaya dihitung terpisah, jadi pemilik tetap bisa masuk saat
+  orang lain memicu kunci. Kegagalan `not_recognized` dan sejenisnya tidak dihitung, supaya uji penyusup tetap bisa.
 - Halaman: `/periokular/daftar` (setelah login) dan `/periokular/masuk`. Semua percobaan tercatat di `auth_logs`
   dengan metode `periocular`, termasuk alasan gagal (`not_recognized`, `liveness_failed`, `poor_capture`,
   `bad_signature`, ...).
@@ -102,9 +109,18 @@ kebocoran; tantangan gerakan acak masih bisa ditembus video yang dikendalikan la
 dan cek 3D hanya menangkap gambar datar, bukan video wajah asli yang menoleh; penghapusan kunci di JavaScript bersifat
 *best effort*; format tanda tangan belum dibungkus sebagai assertion WebAuthn standar.
 
+## Pengaturan untuk hosting
+
+- Database: SQLite hilang di hosting yang berkasnya tidak permanen; pakai MySQL atau PostgreSQL (`DB_CONNECTION`).
+  Semua test PHP lolos di SQLite, MySQL 8.4, dan PostgreSQL (PGlite).
+- `.env`: `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://domain`, `WEBAUTHN_ID=domain`, dan
+  `TRUSTED_PROXIES=*` kalau aplikasi hanya bisa dicapai lewat proxy hosting. `APP_KEY` jangan diganti setelah
+  dipakai: rahasia TOTP dan cookie perangkat tepercaya dienkripsi dengannya.
+- Build: `composer install --no-dev`, `npm ci`, `npm run build`. Deploy: `php artisan migrate --force`.
+
 ## Catatan & keterbatasan
 
 - WebAuthn butuh konteks aman: `localhost` otomatis dianggap *secure context* oleh browser, tapi untuk deploy ke domain lain wajib HTTPS. Set `WEBAUTHN_ID` di `.env` ke domain produksi kalau sudah deploy.
 - Pendaftaran passkey (`webauthn/register/options`, `webauthn/register`) sengaja diletakkan di belakang middleware `auth` — hanya user yang sudah login (lewat password/TOTP) yang boleh menambahkan passkey baru. Login passkey sendiri (`webauthn/login*`) terbuka untuk guest, sesuai sifatnya yang *passwordless*.
 - Kolom sensitif (`totp_secret`, `password`) disembunyikan dari serialisasi model (`#[Hidden(...)]` di `App\Models\User`).
-- Ini POC riset, bukan untuk produksi langsung — belum ada rate limiting pada percobaan login, verifikasi email, atau recovery codes untuk TOTP.
+- Ini POC riset, bukan untuk produksi langsung — belum ada verifikasi email atau recovery codes untuk TOTP.

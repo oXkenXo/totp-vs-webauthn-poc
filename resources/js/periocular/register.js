@@ -3,7 +3,8 @@
 
 import { PERIOCULAR_CONFIG } from './config.js';
 import { EyeCamera, PeriocularError, captureEyeCrops, countdown, playChime, runLivenessChallenge, waitForFace } from './camera.js';
-import { createFeatureExtractor } from './features.js';
+import { forgetExpiredSecrets, rememberSecret } from './device-secret.js';
+import { loadFeatureExtractor } from './features.js';
 import { enroll } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
 import { postJson } from './api.js';
@@ -24,6 +25,10 @@ const setStatus = (text, tone = 'active') => {
     statusEl.className = `mb-3 rounded-lg border px-4 py-3 text-center text-base font-semibold transition-colors sm:text-lg ${STATUS_TONES[tone] ?? STATUS_TONES.info}`;
 };
 
+// Start the download while the user fills in the form; a failure is reported when it is needed.
+loadFeatureExtractor().catch(() => {});
+forgetExpiredSecrets().catch(() => {});
+
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const pin = form.pin.value;
@@ -42,7 +47,7 @@ form.addEventListener('submit', async (event) => {
 
     try {
         setStatus(form.glasses.checked ? 'Pakai kacamata kamu dulu. Menyalakan kamera...' : 'Menyalakan kamera dan memuat model...');
-        const extractor = createFeatureExtractor();
+        const extractor = await loadFeatureExtractor();
         await camera.start();
 
         await waitForFace(camera, setStatus);
@@ -117,13 +122,31 @@ form.addEventListener('submit', async (event) => {
             signature,
             model_version: extractor.version,
             helper_data: enrollment.helper,
+            trust_device: form.remember.checked,
         });
 
+        // Optional, so a browser that cannot store it must not undo the enrollment.
+        const remembered =
+            form.remember.checked &&
+            (await rememberSecret(enrollment.helper.salt, secret).then(
+                () => true,
+                (error) => {
+                    console.warn('Periocular: could not keep the enrollment secret on this device.', error);
+
+                    return false;
+                },
+            ));
+
         playChime('success');
-        setStatus('Berhasil! Biometrik periokular terdaftar; kunci privat sudah dihapus.', 'ok');
+        setStatus(
+            remembered
+                ? 'Berhasil terdaftar! Supaya login lebih stabil, tambah rekaman di hari atau cahaya lain dari perangkat ini.'
+                : 'Berhasil! Biometrik periokular terdaftar; kunci privat sudah dihapus.',
+            'ok',
+        );
         form.pin.value = '';
         form.pin_confirmation.value = '';
-        setTimeout(() => (window.location.href = root.dataset.doneUrl), 1500);
+        setTimeout(() => (window.location.href = root.dataset.doneUrl), remembered ? 3500 : 1500);
     } catch (error) {
         console.error(error);
         setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');

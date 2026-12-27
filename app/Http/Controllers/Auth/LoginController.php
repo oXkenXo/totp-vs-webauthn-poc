@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
 use App\Models\User;
+use App\Services\LoginLockout;
 use App\Services\TotpService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,20 +22,29 @@ class LoginController extends Controller
         return view('auth.login');
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, LoginLockout $lockout): RedirectResponse
     {
         $credentials = $request->validate([
-            'email' => ['required', 'email'],
+            'email' => ['required', 'email', 'max:255'],
             'password' => ['required', 'string'],
         ]);
 
         $user = User::where('email', $credentials['email'])->first();
+
+        // Shared with the periocular login, which also accepts the password.
+        if (! $lockout->begin($request, LoginLockout::PASSWORD, $credentials['email'], $user)) {
+            return back()
+                ->withErrors(['email' => $lockout->message($request, LoginLockout::PASSWORD, $credentials['email'], $user)])
+                ->onlyInput('email');
+        }
 
         if (! $user || ! Auth::guard()->getProvider()->validateCredentials($user, $credentials)) {
             AuthLog::record($request, 'password', 'failed', $user);
 
             return back()->withErrors(['email' => 'Email atau password salah.'])->onlyInput('email');
         }
+
+        $lockout->clear($request, LoginLockout::PASSWORD, $credentials['email'], $user);
 
         if ($user->totp_enabled) {
             Session::put('totp_pending_user_id', $user->id);

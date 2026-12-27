@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -16,6 +17,11 @@ return new class extends Migration
             $table->string('method', 32)->change();
             $table->string('detail', 64)->nullable()->after('status');
         });
+
+        // PostgreSQL keeps the enum's check constraint when the column type changes, and would refuse new methods.
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('alter table auth_logs drop constraint if exists auth_logs_method_check');
+        }
     }
 
     /**

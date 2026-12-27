@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
 use App\Models\User;
 use App\Services\EcdsaVerifier;
+use App\Services\LoginLockout;
 use App\Services\PeriocularChallenge;
+use App\Services\PeriocularDevice;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -15,9 +17,10 @@ use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
- * Passwordless login with the periocular authenticator.
+ * Login with the periocular authenticator: passwordless on a trusted device, with the password elsewhere.
  *
- * The server hands out a challenge plus the user's helper data. The browser re-derives
+ * The server hands out a challenge plus the user's helper data. Helper data can be used to test
+ * guessed eyes offline, so it never goes to someone who only knows the email. The browser re-derives
  * the private key from a fresh eye scan and the PIN, signs the challenge, and discards
  * the key. Here we only check that signature against the stored public key.
  */
@@ -31,19 +34,51 @@ class PeriocularLoginController extends Controller
 
     public const SCENARIOS = ['genuine', 'impostor', 'spoof'];
 
-    public function show(): View
+    public function show(Request $request, PeriocularDevice $devices): View
     {
         Session::put('auth_flow_started_at', microtime(true));
 
-        return view('periocular.login');
+        return view('periocular.login', ['askPassword' => ! $devices->browserHasAny($request)]);
     }
 
-    public function options(Request $request, PeriocularChallenge $challenges): JsonResponse
+    public function options(Request $request, PeriocularChallenge $challenges, PeriocularDevice $devices, LoginLockout $lockout): JsonResponse
     {
-        $validated = $request->validate(['email' => ['required', 'email']]);
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'password' => ['nullable', 'string'],
+        ]);
 
-        $user = User::where('email', $validated['email'])->first();
-        $credential = $user?->periocularCredential;
+        $email = $validated['email'];
+        $user = User::where('email', $email)->first();
+
+        if ($devices->trustedId($request, $user) === null) {
+            // The same answer whether or not the account exists or has biometrics.
+            if (empty($validated['password'])) {
+                return response()->json([
+                    'message' => 'Perangkat ini belum dipercaya untuk akun itu. Isi password juga.',
+                    'password_required' => true,
+                ], 422);
+            }
+
+            if (! $lockout->begin($request, LoginLockout::PASSWORD, $email, $user)) {
+                return response()->json(['message' => $lockout->message($request, LoginLockout::PASSWORD, $email, $user)], 429);
+            }
+
+            if (! Auth::validate(['email' => $email, 'password' => $validated['password']])) {
+                AuthLog::record($request, 'periocular', 'failed', $user, null, 'bad_password');
+
+                return response()->json(['message' => 'Email atau password salah.', 'password_required' => true], 422);
+            }
+
+            $lockout->clear($request, LoginLockout::PASSWORD, $email, $user);
+        }
+
+        // Tell the user before the camera starts, not after a full scan.
+        if ($lockout->isLocked($request, LoginLockout::SIGNATURE, $email, $user)) {
+            return response()->json(['message' => $lockout->message($request, LoginLockout::SIGNATURE, $email, $user)], 429);
+        }
+
+        $credential = $user->periocularCredential;
 
         if ($credential === null) {
             return response()->json(['message' => 'Akun ini belum mendaftarkan biometrik periokular.'], 422);
@@ -58,7 +93,7 @@ class PeriocularLoginController extends Controller
         ]);
     }
 
-    public function login(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier): JsonResponse
+    public function login(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices, LoginLockout $lockout): JsonResponse
     {
         $validated = $request->validate([
             'signature' => ['nullable', 'required_without:failure', 'string', 'regex:/^[0-9a-f]{128}$/'],
@@ -67,6 +102,7 @@ class PeriocularLoginController extends Controller
             'scenario' => ['nullable', Rule::in(self::SCENARIOS)],
             'bit_errors' => ['nullable', 'integer', 'min:0', 'max:65535'],
             'code_length' => ['nullable', 'integer', 'min:1', 'max:65535'],
+            'trust_device' => ['nullable', 'boolean'],
         ]);
 
         $pending = $challenges->consume($request, PeriocularChallenge::PURPOSE_LOGIN);
@@ -87,6 +123,12 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => 'Login periokular gagal.'], 422);
         }
 
+        if (! $lockout->begin($request, LoginLockout::SIGNATURE, $user->email, $user)) {
+            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), 'locked', $bitErrors, $codeLength, $scenario);
+
+            return response()->json(['message' => $lockout->message($request, LoginLockout::SIGNATURE, $user->email, $user)], 429);
+        }
+
         $message = $challenges->message($request, PeriocularChallenge::PURPOSE_LOGIN, $pending['challenge']);
 
         if (! $verifier->verify($message, $validated['signature'], $credential->public_key)) {
@@ -95,18 +137,26 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => 'Mata atau PIN tidak cocok.'], 422);
         }
 
+        $lockout->clear($request, LoginLockout::SIGNATURE, $user->email, $user);
         Auth::login($user);
         $request->session()->regenerate();
         $credential->forceFill(['last_used_at' => now()])->save();
 
         // Which enrolled condition matched, as reported by the browser (it cannot be verified here),
         // e.g. to measure how often people log in without the glasses they enrolled with.
-        $labels = array_column($credential->helper_data['templates'] ?? [], 'label');
+        // "combined" means only all templates together opened the account.
+        $labels = [...array_column($credential->helper_data['templates'] ?? [], 'label'), 'combined'];
         $template = in_array($validated['template'] ?? null, $labels, true) ? 'template:'.$validated['template'] : null;
 
         AuthLog::record($request, 'periocular', 'success', $user, $this->elapsedMs(), $template, $bitErrors, $codeLength, $scenario);
 
-        return response()->json(['redirect' => route('dashboard')]);
+        $response = response()->json(['redirect' => route('dashboard')]);
+
+        if ($request->boolean('trust_device') && $devices->trustedId($request, $user) === null) {
+            $response->withCookie($devices->cookie($user));
+        }
+
+        return $response;
     }
 
     private function elapsedMs(): ?int

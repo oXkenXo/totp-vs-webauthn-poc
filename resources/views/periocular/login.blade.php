@@ -8,7 +8,7 @@
 
         <h1 class="mb-1 text-lg font-semibold text-red-700">Masuk dengan Biometrik Periokular</h1>
         <p class="mb-4 text-sm text-gray-600">
-            Isi email dan PIN, lalu tatap kamera. Ikuti 2 gerakan singkat di atas kamera, lalu tatap lurus untuk verifikasi.
+            Isi email dan PIN, lalu tatap kamera. Di perangkat yang belum dipercaya, password juga diperlukan. Ikuti 2 gerakan singkat di atas kamera, lalu tatap lurus untuk verifikasi.
         </p>
 
         @include('periocular.partials.camera')
@@ -21,13 +21,25 @@
             </div>
             <div>
                 <label class="block text-sm font-medium" for="pin">PIN</label>
-                <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" required
+                <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" required
                     class="mt-1 w-full rounded border border-gray-300">
             </div>
             <div class="flex items-end">
                 <button id="periocular-start" class="w-full rounded bg-red-700 py-2 font-medium text-white hover:bg-red-800 disabled:opacity-50">
                     Masuk
                 </button>
+            </div>
+            <div id="periocular-password" class="space-y-2 sm:col-span-3" @if (! $askPassword) hidden @endif>
+                <label class="block text-sm font-medium" for="password">Password akun</label>
+                <input id="password" name="password" type="password" autocomplete="current-password"
+                    class="w-full rounded border border-gray-300">
+                <label class="flex items-start gap-2 text-sm text-gray-600">
+                    <input id="trust_device" name="trust_device" type="checkbox" class="mt-0.5 rounded border-gray-300">
+                    <span>
+                        Percayai perangkat ini selama {{ \App\Services\PeriocularDevice::TRUST_DAYS }} hari: login berikutnya cukup mata dan PIN.
+                        <strong>Jangan dicentang di perangkat bersama.</strong>
+                    </span>
+                </label>
             </div>
             <div class="sm:col-span-3">
                 <label class="block text-xs font-medium text-gray-500" for="scenario">Skenario uji riset (biarkan default jika login biasa)</label>

@@ -61,6 +61,7 @@
                     &middot; terakhir dipakai {{ $periocular->last_used_at?->diffForHumans() ?? 'belum pernah' }}
                 </p>
                 <div class="flex flex-wrap gap-3">
+                    <a href="{{ route('periocular.templates.create') }}" class="rounded bg-red-700 px-4 py-1.5 text-sm text-white hover:bg-red-800">Tambah rekaman</a>
                     <a href="{{ route('periocular.register') }}" class="rounded border border-red-700 px-4 py-1.5 text-sm text-red-700 hover:bg-red-50">Daftar ulang</a>
                     <form method="POST" action="{{ route('periocular.destroy') }}" onsubmit="return confirm('Hapus biometrik periokular?')">
                         @csrf @method('DELETE')

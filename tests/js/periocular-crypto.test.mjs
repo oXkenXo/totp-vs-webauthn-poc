@@ -8,7 +8,7 @@ import { p256 } from '@noble/curves/nist.js';
 import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 
 globalThis.window = { location: { origin: 'https://example.test' } };
-const { addTemplate, enroll, reproduce, templateDigest } = await import('../../resources/js/periocular/fuzzy-extractor.js');
+const { COMBINED, addTemplate, enroll, reproduce, templateDigest } = await import('../../resources/js/periocular/fuzzy-extractor.js');
 const { deriveKeyPair, signMessage, buildMessage } = await import('../../resources/js/periocular/keys.js');
 
 let seed = 7;
@@ -24,10 +24,10 @@ const scans = (base, count) => Array.from({ length: count }, () => scan(base, 0.
 
 /**
  * The same person with glasses on: a large, consistent change to most of the eye region (frame
- * over the brows, lens magnification), strong enough that one template no longer matches, as in
- * a real test where taking glasses off raised the bit error rate from ~4% to ~19%.
+ * over the brows, lens magnification), strong enough that one template no longer matches. The
+ * Hadamard code forgives smaller changes on its own.
  */
-const withGlasses = (base) => base.map((x, i) => (i % 3 !== 2 ? gauss() * 1.2 : x));
+const withGlasses = (base) => base.map((x, i) => (i % 6 !== 5 ? gauss() * 1.2 : x));
 
 const alice = person();
 const bob = person();
@@ -103,6 +103,24 @@ test('a login in a new place can be learned, making the next login there much cl
     assert.equal(reproduce(scans(bob, 15), helper).secret, null, 'someone else still fails every template');
 });
 
+test('sessions that each differ too much on their own open together, but not for someone else', () => {
+    const erin = person();
+    // Every day has its own light: a large shift that differs from the other days.
+    const day = () => {
+        const shift = Array.from({ length: 1152 }, gauss);
+
+        return erin.map((x, i) => x + 2.1 * shift[i]);
+    };
+    const { secret, helper } = enroll([{ label: 'default', features: scans(day(), 5) }]);
+    helper.templates.push(...[1, 2, 3].map((n) => addTemplate(secret, `session-${n}`, scans(day(), 5))));
+
+    const result = reproduce(scans(day(), 5), helper);
+    assert.equal(result.template, COMBINED);
+    assert.deepEqual(result.secret, secret);
+    assert.equal(result.attempts.length, 5);
+    assert.equal(reproduce(scans(bob, 15), helper).secret, null);
+});
+
 test('the template digest matches PeriocularTemplates::digest() on the server', () => {
     // php artisan tinker: PeriocularTemplates::digest(['indices' => [3, 17, 512], 'commitment' => 'a1b2c3'])
     assert.equal(
@@ -115,6 +133,6 @@ test('helper data stays small and contains no raw feature values', () => {
     assert.ok(JSON.stringify(helper).length < 32000);
     assert.deepEqual(Object.keys(helper).sort(), ['check', 'salt', 'templates']);
     assert.deepEqual(Object.keys(helper.templates[0]).sort(), [
-        'commitment', 'indices', 'label', 'projectionCount', 'projectionSeed', 'repetition', 'scheme', 'secretBits',
+        'codeLength', 'commitment', 'indices', 'label', 'projectionCount', 'projectionSeed', 'scheme', 'secretBits',
     ]);
 });

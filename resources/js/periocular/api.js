@@ -1,5 +1,6 @@
-// JSON calls to the Laravel endpoints. Only public data travels: challenges, helper data,
-// public keys and signatures. Never images, feature vectors, the PIN or the private key.
+// JSON calls to the Laravel endpoints: challenges, helper data, public keys and signatures, plus the
+// account password on a device that is not trusted yet. Never images, feature vectors, the PIN or the
+// private key.
 
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]').content;
 
@@ -19,7 +20,9 @@ export async function postJson(url, body = {}) {
 
     if (!response.ok) {
         const firstError = data.errors ? Object.values(data.errors)[0]?.[0] : null;
-        throw new Error(firstError ?? data.message ?? `Permintaan gagal (${response.status}).`);
+        const error = new Error(firstError ?? data.message ?? `Permintaan gagal (${response.status}).`);
+        error.passwordRequired = data.password_required === true;
+        throw error;
     }
 
     return data;

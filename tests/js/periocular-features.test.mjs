@@ -1,11 +1,16 @@
-// Checks the fused eye-region features (LCN + CLAHE + LBP) with synthetic crops: stable when one side
-// of the face gets darker, unrelated for different crops, and identical to research/evaluate.py.
+// Checks the eye-region features with synthetic crops: stable when one side of the face gets darker,
+// unrelated for different crops, and identical to research/evaluate.py (the fused group) and
+// research/website_transform.py (all descriptors and the fitted transform).
 // Run with: npm run test:periocular
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 
 const { PERIOCULAR_CONFIG } = await import('../../resources/js/periocular/config.js');
-const { createFeatureExtractor, localContrastNormalize } = await import('../../resources/js/periocular/features.js');
+const { createFeatureExtractor, describeCrop, fusedDescriptors, localContrastNormalize } = await import('../../resources/js/periocular/features.js');
+const { parseTransform } = await import('../../resources/js/periocular/transform.js');
 
 const { width: W, height: H } = PERIOCULAR_CONFIG.crop;
 
@@ -41,43 +46,67 @@ const globalOnly = (crop) => {
     return centred.map((v) => v / norm);
 };
 
-test('fused features stay stable under side lighting, unlike global normalisation', async () => {
+test('fused features stay stable under side lighting, unlike global normalisation', () => {
     const crop = texturedCrop();
     const lit = sideLit(crop);
-    const extractor = createFeatureExtractor();
 
-    const fused = cosine(await extractor.extract(crop), await extractor.extract(lit));
+    const fused = cosine(fusedDescriptors(crop), fusedDescriptors(lit));
     const baseline = cosine(globalOnly(crop), globalOnly(lit));
 
     assert.ok(fused > 0.85, `fused similarity ${fused.toFixed(3)}`);
     assert.ok(fused > baseline + 0.3, `fused ${fused.toFixed(3)} vs global-only ${baseline.toFixed(3)}`);
 });
 
-test('fused features of different crops are unrelated', async () => {
-    const extractor = createFeatureExtractor();
-    const similarity = cosine(await extractor.extract(texturedCrop()), await extractor.extract(texturedCrop()));
+test('fused features of different crops are unrelated', () => {
+    const similarity = cosine(fusedDescriptors(texturedCrop()), fusedDescriptors(texturedCrop()));
 
     assert.ok(Math.abs(similarity) < 0.2, `impostor similarity ${similarity.toFixed(3)}`);
 });
 
-test('fusion matches research/evaluate.py end to end', async () => {
-    const crop = Float32Array.from({ length: W * H }, (_, i) => (((i * 37) % 101) / 100) * 0.8 + 0.1);
-    const fused = await createFeatureExtractor().extract(crop);
+const referenceCrop = Float32Array.from({ length: W * H }, (_, i) => (((i * 37) % 101) / 100) * 0.8 + 0.1);
+
+test('fusion matches research/evaluate.py end to end', () => {
+    const fused = fusedDescriptors(referenceCrop);
 
     assert.equal(fused.length, 4192);
     assert.ok(Math.abs(Math.hypot(...fused) - 1) < 1e-5);
     assert.ok(Math.abs(fused.reduce((s, v, i) => s + v * (i + 1), 0) - 247.4476) < 0.01);
     assert.ok(Math.abs(fused[0] + 0.037442) < 1e-5);
     assert.ok(Math.abs(fused[2304] + 0.013194) < 1e-5); // first value of the LBP part
+    const { lcn, clahe, lbp } = PERIOCULAR_CONFIG.features.fusion;
+    assert.ok(Math.abs(lcn + clahe + lbp - 1) < 1e-9, 'weights sum to 1');
 });
 
-test('the version names every parameter, so changing one forces re-enrollment', () => {
-    const { version } = createFeatureExtractor();
-    const { fusion } = PERIOCULAR_CONFIG.features;
+const near = (actual, expected, tolerance, what) =>
+    expected.forEach((v, i) => assert.ok(Math.abs(actual[i] - v) < tolerance, `${what} ${i}: ${actual[i]} vs ${v}`));
 
-    assert.equal(version, 'fusion-v1-lcn50-clahe20-lbpb30-g48x24-r3-t4x2-c8x4');
+test('descriptors and transform match research/website_transform.py', async () => {
+    const file = await readFile(new URL('../../public/models/periocular_transform.bin', import.meta.url));
+    assert.equal(bytesToHex(sha256(file)), PERIOCULAR_CONFIG.transform.sha256, 'config.js names the file that is served');
+
+    const described = describeCrop(referenceCrop);
+    assert.equal(described.length, 11836);
+    near(described.slice(4192), [0.01501272, 0.00801814, 0.02292516], 1e-5, 'texture');
+    near(described.slice(4192 + 5664), [-0.00925097, 0.0195855, -0.00368649], 1e-5, 'edges');
+
+    const transform = parseTransform(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength));
+    const extractor = createFeatureExtractor(transform);
+    const features = await extractor.extract(referenceCrop);
+
+    assert.equal(features.length, 512);
+    assert.ok(Math.abs(Math.hypot(...features) - 1) < 1e-5);
+    near(features, [-0.00750417, -0.01945533, 0.00750929, 0.0044197], 1e-4, 'feature');
+});
+
+test('the version changes with the transform, so a new one forces re-enrollment', () => {
+    const { version } = createFeatureExtractor({ outputSize: 512 });
+
+    assert.equal(version, `fusion-v2-whitened512-${PERIOCULAR_CONFIG.transform.sha256.slice(0, 16)}`);
     assert.ok(version.length <= 64, 'fits the model_version column');
-    assert.ok(Math.abs(fusion.lcn + fusion.clahe + fusion.lbp - 1) < 1e-9, 'weights sum to 1');
+});
+
+test('a damaged transform file is refused', () => {
+    assert.throws(() => parseTransform(new ArrayBuffer(64)), /rusak/);
 });
 
 test('local contrast normalisation matches the reference values used by research/evaluate.py', () => {

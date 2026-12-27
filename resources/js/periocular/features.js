@@ -1,17 +1,20 @@
 // Turns an eye-region crop into a feature vector, in the browser.
 //
-// One method: feature-level fusion of three illumination-robust descriptors, each unit length and
-// scaled by sqrt(weight), so the cosine similarity of two fused vectors is the weighted average of
-// the parts' similarities (weights in PERIOCULAR_CONFIG.features.fusion sum to 1):
+// Three groups of descriptors, each averaged with the same descriptors of the mirrored crop (evens
+// out a slightly turned head), then one fitted matrix (transform.js) that keeps what differs between
+// people. The first group is itself a fusion of three illumination-robust descriptors, each unit
+// length and scaled by sqrt(weight) (weights in PERIOCULAR_CONFIG.features.fusion sum to 1):
 // - LCN grid: low-resolution image with local contrast normalisation (light from one side).
 // - CLAHE grid: contrast limited adaptive histogram equalisation, then the low-resolution image.
 // - LBP: uniform Local Binary Pattern texture histograms of a lightly blurred crop (skin, lid and
 //   brow texture; the blur keeps camera noise in a dark room from flipping the patterns).
+// The other two: texture histograms at three scales, and histograms of edge directions.
 // The version string is stored with each enrollment, so a change here forces re-enrollment.
-// research/evaluate.py computes exactly the same features.
+// research/website_transform.py computes exactly the same features.
 
 import { PERIOCULAR_CONFIG } from './config.js';
-import { boxBlur3, clahe, lbpHistogram } from './descriptors.js';
+import { boxBlur3, clahe, edgeHistogram, lbpHistogram, textureHistogram } from './descriptors.js';
+import { applyTransform, loadTransform } from './transform.js';
 
 const l2Normalize = (vector) => {
     let norm = 0;
@@ -127,35 +130,83 @@ function fusionParts() {
     ].filter((part) => part.weight > 0);
 }
 
-export function createFeatureExtractor() {
-    const { grid, lcn, clahe: claheParams, lbp, fusion } = PERIOCULAR_CONFIG.features;
-    const parts = fusionParts();
+let cachedParts = null;
+
+/** First descriptor group: the fusion of LCN grid, CLAHE grid and LBP. */
+export function fusedDescriptors(crop) {
+    const parts = (cachedParts ??= fusionParts());
     const total = parts.reduce((sum, part) => sum + part.weight, 0);
-    const dimension = parts.reduce((sum, part) => sum + part.dimension, 0);
-    const percent = (weight) => Math.round((100 * weight) / total);
+    const fused = new Float32Array(parts.reduce((sum, part) => sum + part.dimension, 0));
+    let offset = 0;
 
+    for (const part of parts) {
+        const scale = Math.sqrt(part.weight / total);
+        fused.set(part.extract(crop).map((v) => v * scale), offset);
+        offset += part.dimension;
+    }
+
+    return fused;
+}
+
+/** Zero mean, unit length. */
+function centre(values) {
+    const mean = values.reduce((a, b) => a + b, 0) / values.length;
+
+    return l2Normalize(Float64Array.from(values, (v) => v - mean));
+}
+
+function mirror(crop, width) {
+    return crop.map((_, i) => crop[i - (i % width) + width - 1 - (i % width)]);
+}
+
+/** All descriptors of one crop, before the fitted transform. */
+export function describeCrop(crop) {
+    const { width, height } = PERIOCULAR_CONFIG.crop;
+    const { texture, edges } = PERIOCULAR_CONFIG.features;
+    const mirrored = mirror(crop, width);
+    const groups = [
+        fusedDescriptors,
+        (image) => textureHistogram(image, width, height, texture),
+        (image) => edgeHistogram(image, width, height, edges),
+    ].map((describe) => {
+        const original = centre(describe(crop));
+        const reflected = centre(describe(mirrored));
+
+        return l2Normalize(original.map((v, i) => v + reflected[i]));
+    });
+    const out = new Float32Array(groups.reduce((sum, group) => sum + group.length, 0));
+    let offset = 0;
+
+    for (const group of groups) {
+        out.set(group, offset);
+        offset += group.length;
+    }
+
+    return out;
+}
+
+export function createFeatureExtractor(transform) {
     return {
-        // Every parameter that changes the bits is in here, so the server can tell enrollments apart.
-        version:
-            `fusion-v1-lcn${percent(fusion.lcn)}-clahe${percent(fusion.clahe)}-lbpb${percent(fusion.lbp)}` +
-            `-g${grid.width}x${grid.height}-r${lcn.radius}-t${claheParams.tilesX}x${claheParams.tilesY}-c${lbp.cellsX}x${lbp.cellsY}`,
-        dimension,
+        // The transform was fitted on these exact descriptors, so its hash stands for all of them:
+        // after changing a descriptor, export a new transform. The server tells enrollments apart by it.
+        version: `fusion-v2-whitened${transform.outputSize}-${PERIOCULAR_CONFIG.transform.sha256.slice(0, 16)}`,
+        dimension: transform.outputSize,
         async extract(crop) {
-            const fused = new Float32Array(dimension);
-            let offset = 0;
-
-            for (const part of parts) {
-                const scale = Math.sqrt(part.weight / total);
-                const features = part.extract(crop);
-
-                for (let i = 0; i < features.length; i++) {
-                    fused[offset + i] = features[i] * scale;
-                }
-
-                offset += features.length;
-            }
-
-            return fused;
+            return applyTransform(transform, describeCrop(crop));
         },
     };
+}
+
+let loading = null;
+
+/** Downloads the transform once per page (3 MB); after a failure the next call tries again. */
+export function loadFeatureExtractor() {
+    loading ??= loadTransform()
+        .then(createFeatureExtractor)
+        .catch((error) => {
+            loading = null;
+            throw error;
+        });
+
+    return loading;
 }

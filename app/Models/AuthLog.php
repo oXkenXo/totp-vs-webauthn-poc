@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class AuthLog extends Model
 {
@@ -53,7 +54,8 @@ class AuthLog extends Model
             'code_length' => $hasBer ? $codeLength : null,
             'ber' => $hasBer ? round($bitErrors / $codeLength, 6) : null,
             'ip_address' => $request->ip(),
-            'user_agent' => (string) $request->userAgent(),
+            // Unlike SQLite, MySQL refuses values longer than the column.
+            'user_agent' => Str::limit((string) $request->userAgent(), 255, ''),
         ]);
     }
 }

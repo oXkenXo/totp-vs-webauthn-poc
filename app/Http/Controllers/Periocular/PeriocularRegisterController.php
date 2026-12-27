@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
 use App\Services\EcdsaVerifier;
 use App\Services\PeriocularChallenge;
+use App\Services\PeriocularDevice;
 use App\Services\PeriocularTemplates;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -38,18 +39,19 @@ class PeriocularRegisterController extends Controller
         ]);
     }
 
-    public function store(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier): JsonResponse
+    public function store(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices): JsonResponse
     {
         $validated = $request->validate([
             'public_key' => ['required', 'string', 'regex:/^04[0-9a-f]{128}$/'],
             'signature' => ['required', 'string', 'regex:/^[0-9a-f]{128}$/'],
             'model_version' => ['required', 'string', 'max:64'],
+            'trust_device' => ['nullable', 'boolean'],
             'helper_data' => ['required', 'array'],
             'helper_data.salt' => ['required', 'string', 'regex:/^[0-9a-f]{32}$/'],
             'helper_data.check' => ['required', 'string', 'regex:/^[0-9a-f]{32}$/'],
             'helper_data.templates' => ['required', 'list', 'min:1', 'max:'.PeriocularTemplates::MAX_ENROLLED],
-            // "adapt-*" labels are reserved for templates learned from later logins.
-            'helper_data.templates.*.label' => ['required', 'string', 'max:32', 'regex:/^[a-z0-9-]+$/', 'not_regex:/^adapt-/', 'distinct'],
+            // "adapt-*" and "session-*" labels are reserved for templates added later.
+            'helper_data.templates.*.label' => ['required', 'string', 'max:32', 'regex:/^[a-z0-9-]+$/', 'not_regex:/^(adapt|session)-/', 'distinct'],
             ...PeriocularTemplates::rules('helper_data.templates.*'),
         ]);
 
@@ -89,7 +91,14 @@ class PeriocularRegisterController extends Controller
         $labels = implode('+', array_column($helper['templates'], 'label'));
         AuthLog::record($request, 'periocular-register', 'success', $user, null, Str::limit('templates:'.$labels, 64, ''));
 
-        return response()->json(['message' => 'Biometrik periokular berhasil didaftarkan.'], 201);
+        $response = response()->json(['message' => 'Biometrik periokular berhasil didaftarkan.'], 201);
+
+        if ($request->boolean('trust_device')) {
+            // The relation may still hold the previous enrollment.
+            $response->withCookie($devices->cookie($user->load('periocularCredential')));
+        }
+
+        return $response;
     }
 
     public function destroy(Request $request): RedirectResponse

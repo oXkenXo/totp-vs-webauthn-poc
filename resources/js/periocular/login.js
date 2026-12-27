@@ -6,15 +6,18 @@
 
 import { PERIOCULAR_CONFIG } from './config.js';
 import { EyeCamera, PeriocularError, captureEyeCrops, playChime, runLivenessChallenge, waitForFace } from './camera.js';
-import { createFeatureExtractor } from './features.js';
-import { addTemplate, reproduce, templateDigest } from './fuzzy-extractor.js';
+import { loadFeatureExtractor } from './features.js';
+import { forgetExpiredSecrets } from './device-secret.js';
+import { COMBINED, reproduce } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
 import { postJson } from './api.js';
+import { saveTemplate } from './save-template.js';
 
 const root = document.getElementById('periocular-login');
 const form = document.getElementById('periocular-form');
 const statusEl = document.getElementById('periocular-status');
 const button = document.getElementById('periocular-start');
+const passwordFields = document.getElementById('periocular-password');
 const camera = new EyeCamera(document.getElementById('periocular-video'), document.getElementById('periocular-overlay'));
 const STATUS_TONES = {
     info: 'border-gray-200 bg-gray-50 text-gray-800',
@@ -32,9 +35,11 @@ function bestAttemptMetrics(attempts, matchedLabel = null) {
         return null;
     }
 
+    // Bits summed over several templates are not comparable with one template's, so the summed
+    // attempt only counts when it is the one that opened.
     const chosen = matchedLabel
         ? attempts.find((a) => a.label === matchedLabel)
-        : attempts.reduce((best, cur) => (cur.bitErrors / cur.codeLength < best.bitErrors / best.codeLength ? cur : best));
+        : attempts.filter((a) => a.label !== COMBINED).reduce((best, cur) => (cur.bitErrors / cur.codeLength < best.bitErrors / best.codeLength ? cur : best));
 
     if (!chosen || !Number.isFinite(chosen.bitErrors) || !Number.isFinite(chosen.codeLength) || chosen.codeLength <= 0) {
         return null;
@@ -54,18 +59,21 @@ async function reportFailure(reason, metrics = null, scenario = null) {
 /** Locks the unlocked secret with this login's bits and stores it, signed with the periocular key. */
 async function learnCondition(secret, privateKey, features) {
     const { challenge } = await postJson(root.dataset.adaptOptionsUrl);
-    // The server names learned templates itself, so only the content is sent and signed.
-    const { label, ...template } = addTemplate(secret, 'adapt', features);
-    const signature = signMessage(buildMessage('adapt', `${challenge}|${templateDigest(template)}`), privateKey);
-    const saved = await postJson(root.dataset.adaptStoreUrl, { template, signature });
+    const saved = await saveTemplate({ kind: 'adapt', challenge, storeUrl: root.dataset.adaptStoreUrl, secret, privateKey, features });
 
     console.info(`Periocular: learned template ${saved.label}${saved.replaced ? `, replacing ${saved.replaced}` : ''}`);
 }
+
+// Start the download while the user fills in the form; a failure is reported when it is needed.
+loadFeatureExtractor().catch(() => {});
+forgetExpiredSecrets().catch(() => {});
 
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const email = form.email.value.trim();
     const pin = form.pin.value;
+    const password = passwordFields.hidden ? '' : form.password.value;
+    const trustDevice = !passwordFields.hidden && form.trust_device.checked;
     const scenario = form.scenario?.value || 'genuine';
 
     if (!email || !/^\d{6,12}$/.test(pin)) {
@@ -80,11 +88,11 @@ form.addEventListener('submit', async (event) => {
 
     try {
         setStatus('Meminta challenge dari server...');
-        const options = await postJson(root.dataset.optionsUrl, { email });
+        const options = await postJson(root.dataset.optionsUrl, { email, ...(password ? { password } : {}) });
         challengeIssued = true;
 
         setStatus('Menyalakan kamera dan memuat model...');
-        const extractor = createFeatureExtractor();
+        const extractor = await loadFeatureExtractor();
 
         if (extractor.version !== options.model_version) {
             throw new Error('Metode pengenalan mata sudah diperbarui sejak kamu mendaftar. Daftarkan ulang biometrik periokular.');
@@ -135,11 +143,16 @@ form.addEventListener('submit', async (event) => {
             signature,
             template: result.template,
             scenario,
+            trust_device: trustDevice,
             ...(attemptMetrics ?? {}),
         });
         const matched = result.attempts.find((attempt) => attempt.label === result.template);
 
-        if (matched.bitErrors / matched.codeLength >= PERIOCULAR_CONFIG.fuzzyExtractor.adaptMinBitErrorRate) {
+        // Opening only with all templates together means none of them covers this place.
+        if (
+            result.template === COMBINED ||
+            matched.bitErrors / matched.codeLength >= PERIOCULAR_CONFIG.fuzzyExtractor.adaptMinBitErrorRate
+        ) {
             setStatus('Berhasil masuk. Menyimpan kondisi tempat ini supaya login berikutnya lebih stabil...');
             // Best effort: the login already succeeded, so a failure here must not block it.
             await learnCondition(secret, keys.privateKey, features).catch((error) =>
@@ -150,12 +163,18 @@ form.addEventListener('submit', async (event) => {
         playChime('success');
         setStatus('Berhasil masuk! Kunci privat sudah dihapus dari perangkat ini.', 'ok');
         form.pin.value = '';
+        form.password.value = '';
         window.location.href = redirect;
     } catch (error) {
         console.error(error);
 
         if (challengeIssued && error instanceof PeriocularError) {
             await reportFailure(error.reason, attemptMetrics, scenario);
+        }
+
+        if (error.passwordRequired) {
+            passwordFields.hidden = false;
+            form.password.focus();
         }
 
         setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');

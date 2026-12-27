@@ -11,6 +11,7 @@ export default defineConfig({
                 'resources/js/app.js',
                 'resources/js/periocular/register.js',
                 'resources/js/periocular/login.js',
+                'resources/js/periocular/add-session.js',
             ],
             refresh: true,
             fonts: [

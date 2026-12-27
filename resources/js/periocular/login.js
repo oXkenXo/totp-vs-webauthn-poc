@@ -48,9 +48,11 @@ function bestAttemptMetrics(attempts, matchedLabel = null) {
     return { bit_errors: chosen.bitErrors, code_length: chosen.codeLength };
 }
 
-async function reportFailure(reason, metrics = null, scenario = null) {
+async function reportFailure({ reason, liveness }, metrics = null, scenario = null) {
     await postJson(root.dataset.verifyUrl, {
         failure: reason,
+        // An infinite value (nothing was measured) becomes null in JSON, which the server accepts.
+        ...(liveness ? { liveness } : {}),
         ...(scenario ? { scenario } : {}),
         ...(metrics ?? {}),
     }).catch(() => {});
@@ -169,7 +171,7 @@ form.addEventListener('submit', async (event) => {
         console.error(error);
 
         if (challengeIssued && error instanceof PeriocularError) {
-            await reportFailure(error.reason, attemptMetrics, scenario);
+            await reportFailure(error, attemptMetrics, scenario);
         }
 
         if (error.passwordRequired) {

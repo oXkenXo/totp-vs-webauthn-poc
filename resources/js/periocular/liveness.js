@@ -74,22 +74,37 @@ export function movement(offset, baseline) {
     return { left: dx, right: -dx, up: -dy, down: dy };
 }
 
+const thresholdOf = (name) => {
+    const { turnThreshold, pitchThreshold } = PERIOCULAR_CONFIG.liveness;
+
+    return TURNS.includes(name) ? turnThreshold : pitchThreshold;
+};
+
+/**
+ * The largest movement other than the asked one, compared with its own threshold.
+ * @returns {{name: string, value: number}}
+ */
+export function strongestOther(action, moved) {
+    const [name] = ['left', 'right', 'up', 'down']
+        .filter((other) => other !== action)
+        .sort((a, b) => moved[b] / thresholdOf(b) - moved[a] / thresholdOf(a));
+
+    return { name, value: moved[name] };
+}
+
 /**
  * State of one movement step: 'done' when the asked movement is large enough, 'wrong' when a
  * different movement clearly happened first (a replayed video moving on its own).
  * @returns {'done'|'wrong'|'waiting'}
  */
 export function judgeMovement(action, moved) {
-    const { turnThreshold, pitchThreshold, wrongMovementFactor } = PERIOCULAR_CONFIG.liveness;
-    const threshold = (name) => (TURNS.includes(name) ? turnThreshold : pitchThreshold);
-
-    if (moved[action] >= threshold(action)) {
+    if (moved[action] >= thresholdOf(action)) {
         return 'done';
     }
 
-    const others = ['left', 'right', 'up', 'down'].filter((name) => name !== action);
+    const other = strongestOther(action, moved);
 
-    return others.some((name) => moved[name] >= threshold(name) * wrongMovementFactor) ? 'wrong' : 'waiting';
+    return other.value >= thresholdOf(other.name) * PERIOCULAR_CONFIG.liveness.wrongMovementFactor ? 'wrong' : 'waiting';
 }
 
 /** Solves the square system m x = v (Gaussian elimination with partial pivoting). */

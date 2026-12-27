@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    ACTIONS, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge,
+    ACTIONS, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, strongestOther,
 } from '../../resources/js/periocular/liveness.js';
 
 let seed = 11;
@@ -75,6 +75,7 @@ test('turning to the left moves the nose to the camera right and counts as left'
     turned[1] = { x: 0.55, y: 0.58 };
     const far = movement(noseOffset(turned, 640, 480), noseOffset(frontal, 640, 480));
     assert.equal(judgeMovement('right', far), 'wrong', 'a clear turn the other way fails the step');
+    assert.equal(strongestOther('right', far).name, 'left', 'the log names the movement that was seen instead');
     assert.equal(judgeMovement('up', { left: 0.02, right: -0.02, up: 0.03, down: -0.03 }), 'waiting');
 });
 

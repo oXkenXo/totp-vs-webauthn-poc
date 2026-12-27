@@ -460,6 +460,47 @@ class PeriocularAuthTest extends TestCase
         $this->assertNotNull(AuthLog::latest('id')->first()->duration_ms);
     }
 
+    /**
+     * @param  array<string, mixed>  $liveness
+     */
+    #[DataProvider('livenessFailures')]
+    public function test_the_cause_of_a_failed_movement_challenge_is_logged(array $liveness, string $detail): void
+    {
+        [$user] = $this->enrolledUser();
+        $this->postJson('/periokular/login/options', self::credentials($user));
+
+        $this->postJson('/periokular/login', ['failure' => 'liveness_failed', 'liveness' => $liveness])
+            ->assertUnprocessable()
+            ->assertJsonMissingValidationErrors();
+
+        $this->assertDatabaseHas('auth_logs', ['user_id' => $user->id, 'status' => 'failed', 'detail' => $detail]);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, string}>
+     */
+    public static function livenessFailures(): array
+    {
+        return [
+            'too slow' => [['cause' => 'timeout', 'asked' => 'left', 'value' => 0.0812], 'liveness_failed:timeout:left:0.081'],
+            'no movement at all' => [['cause' => 'timeout', 'asked' => 'up', 'value' => 0], 'liveness_failed:timeout:up:0.000'],
+            'wrong way' => [['cause' => 'wrong_movement', 'asked' => 'left', 'seen' => 'right', 'value' => 0.231], 'liveness_failed:wrong_movement:left>right:0.231'],
+            'never faced the camera again' => [['cause' => 'not_centered', 'asked' => 'blink', 'value' => null], 'liveness_failed:not_centered:blink'],
+            'flat picture' => [['cause' => 'flat', 'value' => 0.0059], 'liveness_failed:flat:0.006'],
+        ];
+    }
+
+    public function test_an_unknown_liveness_cause_is_rejected(): void
+    {
+        [$user] = $this->enrolledUser();
+        $this->postJson('/periokular/login/options', self::credentials($user));
+
+        $this->postJson('/periokular/login', ['failure' => 'liveness_failed', 'liveness' => ['cause' => 'anything']])
+            ->assertJsonValidationErrors('liveness.cause');
+
+        $this->assertDatabaseMissing('auth_logs', ['user_id' => $user->id, 'method' => 'periocular', 'status' => 'failed']);
+    }
+
     public function test_login_logs_ber_metrics_and_ignores_impossible_bit_errors(): void
     {
         [$user, $key] = $this->enrolledUser();

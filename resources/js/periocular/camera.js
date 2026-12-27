@@ -4,7 +4,8 @@
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { PERIOCULAR_CONFIG } from './config.js';
 import {
-    ACTIONS, eyeSpan, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, toPixels,
+    ACTIONS, eyeSpan, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, strongestOther,
+    toPixels,
 } from './liveness.js';
 import { keepSharpest, lightImbalance, placementProblem, sharpness } from './quality.js';
 
@@ -88,10 +89,14 @@ export class PeriocularError extends Error {
     /**
      * @param {string} reason One of the server's CLIENT_FAILURES:
      *   no_face, liveness_failed, not_recognized, camera_error, poor_capture.
+     * @param {?{cause: string, asked?: string, seen?: string, value: number}} liveness Why a
+     *   'liveness_failed' happened, logged so the thresholds in config.js can be tuned from real
+     *   attempts: cause is one of the server's LIVENESS_CAUSES, value the measurement that failed.
      */
-    constructor(reason, message) {
+    constructor(reason, message, liveness = null) {
         super(message);
         this.reason = reason;
+        this.liveness = liveness;
     }
 }
 
@@ -425,12 +430,14 @@ export async function runLivenessChallenge(camera, onStatus) {
         const deadline = performance.now() + config.stepTimeoutMs;
         let eyesClosed = false;
         let done = false;
+        let furthest = 0; // how close the asked movement came, logged when time runs out
 
         while (!done && performance.now() < deadline) {
             const result = frame();
 
             if (result) {
                 const moved = movement(noseOffset(result.landmarks, w(), h()), baseline);
+                furthest = Math.max(furthest, action === 'blink' ? result.blink : moved[action]);
 
                 if (action === 'blink') {
                     if (!eyesClosed && result.blink > config.closedThreshold) {
@@ -442,7 +449,11 @@ export async function runLivenessChallenge(camera, onStatus) {
                     const verdict = judgeMovement(action, moved);
 
                     if (verdict === 'wrong') {
-                        throw new PeriocularError('liveness_failed', 'Gerakan tidak sesuai perintah. Ikuti perintah di layar, lalu coba lagi.');
+                        const { name, value } = strongestOther(action, moved);
+
+                        throw new PeriocularError('liveness_failed', 'Gerakan tidak sesuai perintah. Ikuti perintah di layar, lalu coba lagi.', {
+                            cause: 'wrong_movement', asked: action, seen: name, value,
+                        });
                     }
 
                     if (verdict === 'done') {
@@ -465,19 +476,23 @@ export async function runLivenessChallenge(camera, onStatus) {
         }
 
         if (!done) {
-            throw new PeriocularError('liveness_failed', `Waktu habis untuk "${ACTIONS[action]}". Coba lagi dan ikuti perintahnya.`);
+            throw new PeriocularError('liveness_failed', `Waktu habis untuk "${ACTIONS[action]}". Coba lagi dan ikuti perintahnya.`, {
+                cause: 'timeout', asked: action, value: furthest,
+            });
         }
 
         camera.showGuide('ok');
         playChime('step');
 
         if (index < challenge.length - 1 || action !== 'blink') {
-            await returnToCenter(frame, baseline, w, h, onStatus);
+            await returnToCenter(action, frame, baseline, w, h, onStatus);
         }
     }
 
     if (flattest < config.minFlatnessResidual) {
-        throw new PeriocularError('liveness_failed', 'Wajah terlihat datar seperti foto atau layar. Gunakan wajah asli di depan kamera.');
+        throw new PeriocularError('liveness_failed', 'Wajah terlihat datar seperti foto atau layar. Gunakan wajah asli di depan kamera.', {
+            cause: 'flat', value: flattest,
+        });
     }
 
     onStatus('Verifikasi wajah berhasil! Tatap kamera sebentar...');
@@ -485,10 +500,11 @@ export async function runLivenessChallenge(camera, onStatus) {
 }
 
 /** Waits until the user faces the camera again, so the next movement starts from the front. */
-async function returnToCenter(frame, baseline, w, h, onStatus) {
+async function returnToCenter(action, frame, baseline, w, h, onStatus) {
     const { centerTimeoutMs, centerThreshold } = PERIOCULAR_CONFIG.liveness;
     const deadline = performance.now() + centerTimeoutMs;
     let steady = 0;
+    let closest = Infinity;
 
     onStatus('Bagus. Kembali menghadap kamera.');
 
@@ -498,6 +514,7 @@ async function returnToCenter(frame, baseline, w, h, onStatus) {
         if (result) {
             const moved = movement(noseOffset(result.landmarks, w(), h()), baseline);
             const offCenter = Math.max(Math.abs(moved.left), Math.abs(moved.up));
+            closest = Math.min(closest, offCenter);
             steady = offCenter < centerThreshold && result.blink < PERIOCULAR_CONFIG.liveness.openThreshold ? steady + 1 : 0;
 
             if (steady >= 2) {
@@ -508,7 +525,9 @@ async function returnToCenter(frame, baseline, w, h, onStatus) {
         await sleep(30);
     }
 
-    throw new PeriocularError('liveness_failed', 'Wajah tidak kembali menghadap kamera. Coba lagi.');
+    throw new PeriocularError('liveness_failed', 'Wajah tidak kembali menghadap kamera. Coba lagi.', {
+        cause: 'not_centered', asked: action, value: closest,
+    });
 }
 
 /**

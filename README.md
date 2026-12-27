@@ -81,7 +81,10 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   direkam sebelumnya dan disodorkan ke kamera tidak bisa mengikuti urutannya. Saat menoleh, titik wajah
   dicek apakah bergerak seperti kepala 3D atau seperti gambar datar (foto/layar yang dimiringkan), tanpa
   kamera inframerah. Uji serangan "rekam wajah di HP lalu sodorkan" dicatat di `auth_logs` sebagai
-  `liveness_failed`.
+  `liveness_failed`, diikuti penyebab, gerakan, dan angka yang terukur, misalnya
+  `liveness_failed:timeout:left:0.081` (diminta toleh kiri, paling jauh 0,081; batasnya `turnThreshold`),
+  `liveness_failed:wrong_movement:left>right:0.231`, `liveness_failed:not_centered:up:0.140`, atau
+  `liveness_failed:flat:0.006`. Cari semuanya dengan `detail like 'liveness_failed%'`.
 - Kunci privat dibuat ulang dari mata + PIN setiap login, dipakai untuk satu tanda tangan, lalu dihapus.
 - Server hanya menyimpan **kunci publik** dan **helper data** (`periocular_credentials`) dan memverifikasi
   tanda tangan (`App\Services\EcdsaVerifier`). Gambar mata, fitur, PIN, dan kunci privat tidak pernah dikirim.

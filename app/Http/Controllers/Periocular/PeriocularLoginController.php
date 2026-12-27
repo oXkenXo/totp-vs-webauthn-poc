@@ -32,6 +32,11 @@ class PeriocularLoginController extends Controller
      */
     public const CLIENT_FAILURES = ['not_recognized', 'liveness_failed', 'no_face', 'camera_error', 'poor_capture'];
 
+    /** Which part of the movement challenge stopped a 'liveness_failed' attempt. */
+    public const LIVENESS_CAUSES = ['timeout', 'wrong_movement', 'not_centered', 'flat'];
+
+    public const LIVENESS_ACTIONS = ['left', 'right', 'up', 'down', 'blink'];
+
     public const SCENARIOS = ['genuine', 'impostor', 'spoof'];
 
     public function show(Request $request, PeriocularDevice $devices): View
@@ -98,6 +103,11 @@ class PeriocularLoginController extends Controller
         $validated = $request->validate([
             'signature' => ['nullable', 'required_without:failure', 'string', 'regex:/^[0-9a-f]{128}$/'],
             'failure' => ['nullable', 'required_without:signature', Rule::in(self::CLIENT_FAILURES)],
+            'liveness' => ['nullable', 'array:cause,asked,seen,value'],
+            'liveness.cause' => ['required_with:liveness', Rule::in(self::LIVENESS_CAUSES)],
+            'liveness.asked' => ['nullable', Rule::in(self::LIVENESS_ACTIONS)],
+            'liveness.seen' => ['nullable', Rule::in(self::LIVENESS_ACTIONS)],
+            'liveness.value' => ['nullable', 'numeric', 'between:0,10'],
             'template' => ['nullable', 'string', 'max:32', 'regex:/^[a-z0-9-]+$/'],
             'scenario' => ['nullable', Rule::in(self::SCENARIOS)],
             'bit_errors' => ['nullable', 'integer', 'min:0', 'max:65535'],
@@ -118,7 +128,7 @@ class PeriocularLoginController extends Controller
         $codeLength = isset($validated['code_length']) ? (int) $validated['code_length'] : null;
 
         if (! empty($validated['failure'])) {
-            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), $validated['failure'], $bitErrors, $codeLength, $scenario);
+            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), $this->failureDetail($validated), $bitErrors, $codeLength, $scenario);
 
             return response()->json(['message' => 'Login periokular gagal.'], 422);
         }
@@ -157,6 +167,26 @@ class PeriocularLoginController extends Controller
         }
 
         return $response;
+    }
+
+    /**
+     * The failure reason, plus the cause and the measurement for a failed movement challenge,
+     * e.g. "liveness_failed:wrong_movement:left>right:0.231" (asked left, turned right).
+     *
+     * @param  array{failure: string, liveness?: array{cause: string, asked?: ?string, seen?: ?string, value?: int|float|string|null}|null}  $validated
+     */
+    private function failureDetail(array $validated): string
+    {
+        $liveness = $validated['liveness'] ?? null;
+
+        if ($validated['failure'] !== 'liveness_failed' || $liveness === null) {
+            return $validated['failure'];
+        }
+
+        $movement = implode('>', array_filter([$liveness['asked'] ?? null, $liveness['seen'] ?? null]));
+        $value = isset($liveness['value']) ? sprintf('%.3F', $liveness['value']) : null;
+
+        return implode(':', array_filter(['liveness_failed', $liveness['cause'], $movement, $value], fn (?string $part): bool => $part !== null && $part !== ''));
     }
 
     private function elapsedMs(): ?int

@@ -10,7 +10,7 @@ import { loadFeatureExtractor } from './features.js';
 import { forgetExpiredSecrets } from './device-secret.js';
 import { COMBINED, reproduce } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
-import { postJson } from './api.js';
+import { postJson, reportFailure } from './api.js';
 import { saveTemplate } from './save-template.js';
 
 const root = document.getElementById('periocular-login');
@@ -46,16 +46,6 @@ function bestAttemptMetrics(attempts, matchedLabel = null) {
     }
 
     return { bit_errors: chosen.bitErrors, code_length: chosen.codeLength };
-}
-
-async function reportFailure({ reason, liveness }, metrics = null, scenario = null) {
-    await postJson(root.dataset.verifyUrl, {
-        failure: reason,
-        // An infinite value (nothing was measured) becomes null in JSON, which the server accepts.
-        ...(liveness ? { liveness } : {}),
-        ...(scenario ? { scenario } : {}),
-        ...(metrics ?? {}),
-    }).catch(() => {});
 }
 
 /** Locks the unlocked secret with this login's bits and stores it, signed with the periocular key. */
@@ -171,7 +161,7 @@ form.addEventListener('submit', async (event) => {
         console.error(error);
 
         if (challengeIssued && error instanceof PeriocularError) {
-            await reportFailure(error, attemptMetrics, scenario);
+            await reportFailure(root.dataset.verifyUrl, error, { scenario, ...(attemptMetrics ?? {}) });
         }
 
         if (error.passwordRequired) {

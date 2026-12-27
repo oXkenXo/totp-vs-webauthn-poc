@@ -55,6 +55,7 @@ Route::middleware('auth')->group(function () {
     Route::get('periokular/daftar', [PeriocularRegisterController::class, 'show'])->name('periocular.register');
     Route::post('periokular/register/options', [PeriocularRegisterController::class, 'options'])->middleware('throttle:periocular')->name('periocular.register.options');
     Route::post('periokular/register', [PeriocularRegisterController::class, 'store'])->middleware('throttle:periocular')->name('periocular.register.store');
+    Route::post('periokular/register/failure', [PeriocularRegisterController::class, 'failure'])->middleware('throttle:periocular')->name('periocular.register.failure');
     Route::delete('periokular', [PeriocularRegisterController::class, 'destroy'])->name('periocular.destroy');
 
     // Extra templates, signed with the periocular key: recorded on purpose, or learned right after a periocular login.

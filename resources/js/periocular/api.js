@@ -4,6 +4,15 @@
 
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]').content;
 
+/**
+ * Reports a PeriocularError for the research log; never throws, so it cannot hide the real error.
+ * @param {{reason: string, liveness: ?object}} error
+ */
+export async function reportFailure(url, { reason, liveness }, extra = {}) {
+    // An infinite value (nothing was measured) becomes null in JSON, which the server accepts.
+    await postJson(url, { failure: reason, ...(liveness ? { liveness } : {}), ...extra }).catch(() => {});
+}
+
 export async function postJson(url, body = {}) {
     const response = await fetch(url, {
         method: 'POST',

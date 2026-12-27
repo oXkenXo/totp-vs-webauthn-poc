@@ -7,7 +7,7 @@ import { forgetExpiredSecrets, rememberSecret } from './device-secret.js';
 import { loadFeatureExtractor } from './features.js';
 import { enroll } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
-import { postJson } from './api.js';
+import { postJson, reportFailure } from './api.js';
 
 const root = document.getElementById('periocular-register');
 const form = document.getElementById('periocular-form');
@@ -149,6 +149,11 @@ form.addEventListener('submit', async (event) => {
         setTimeout(() => (window.location.href = root.dataset.doneUrl), remembered ? 3500 : 1500);
     } catch (error) {
         console.error(error);
+
+        if (error instanceof PeriocularError) {
+            reportFailure(root.dataset.failureUrl, error);
+        }
+
         setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');
         button.disabled = false;
     } finally {

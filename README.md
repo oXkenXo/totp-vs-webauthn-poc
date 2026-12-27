@@ -96,7 +96,7 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   orang lain memicu kunci. Kegagalan `not_recognized` dan sejenisnya tidak dihitung, supaya uji penyusup tetap bisa.
 - Halaman: `/periokular/daftar` (setelah login) dan `/periokular/masuk`. Semua percobaan tercatat di `auth_logs`
   dengan metode `periocular`, termasuk alasan gagal (`not_recognized`, `liveness_failed`, `poor_capture`,
-  `bad_signature`, ...).
+  `bad_signature`, ...). Pendaftaran yang gagal di depan kamera dicatat dengan metode `periocular-register`.
 - Eksperimen dan uji kelayakan: lihat `research/README.md`.
 
 Setelah `git pull`: `npm install` (sekaligus menyalin runtime MediaPipe/ONNX ke `public/vendor/`),

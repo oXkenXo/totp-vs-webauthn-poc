@@ -87,11 +87,11 @@ const median = (values) => {
 
 export class PeriocularError extends Error {
     /**
-     * @param {string} reason One of the server's CLIENT_FAILURES:
+     * @param {string} reason One of the server's PeriocularFailure::REASONS:
      *   no_face, liveness_failed, not_recognized, camera_error, poor_capture.
      * @param {?{cause: string, asked?: string, seen?: string, value: number}} liveness Why a
      *   'liveness_failed' happened, logged so the thresholds in config.js can be tuned from real
-     *   attempts: cause is one of the server's LIVENESS_CAUSES, value the measurement that failed.
+     *   attempts: cause is one of PeriocularFailure::CAUSES, value the measurement that failed.
      */
     constructor(reason, message, liveness = null) {
         super(message);

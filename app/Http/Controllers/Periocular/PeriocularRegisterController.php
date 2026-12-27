@@ -7,6 +7,7 @@ use App\Models\AuthLog;
 use App\Services\EcdsaVerifier;
 use App\Services\PeriocularChallenge;
 use App\Services\PeriocularDevice;
+use App\Services\PeriocularFailure;
 use App\Services\PeriocularTemplates;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -99,6 +100,16 @@ class PeriocularRegisterController extends Controller
         }
 
         return $response;
+    }
+
+    /** Logs a scan that failed in the browser, before there was anything to store. */
+    public function failure(Request $request): JsonResponse
+    {
+        $validated = $request->validate(PeriocularFailure::rules());
+
+        AuthLog::record($request, 'periocular-register', 'failed', $request->user(), null, PeriocularFailure::detail($validated));
+
+        return response()->json(['message' => 'Kegagalan dicatat.']);
     }
 
     public function destroy(Request $request): RedirectResponse

@@ -6,6 +6,7 @@
     <div id="periocular-register" class="mx-auto max-w-2xl rounded-lg border bg-white p-4 shadow-sm sm:p-6"
         data-options-url="{{ route('periocular.register.options') }}"
         data-store-url="{{ route('periocular.register.store') }}"
+        data-failure-url="{{ route('periocular.register.failure') }}"
         data-done-url="{{ route('account.security') }}">
         @include('partials.research-warning')
 

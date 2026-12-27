@@ -490,6 +490,29 @@ class PeriocularAuthTest extends TestCase
         ];
     }
 
+    public function test_a_failed_scan_during_registration_is_logged(): void
+    {
+        $user = User::factory()->create();
+
+        $this->postJson('/periokular/register/failure', ['failure' => 'no_face'])->assertUnauthorized();
+
+        $this->actingAs($user);
+        $this->postJson('/periokular/register/failure')->assertJsonValidationErrors('failure');
+        $this->postJson('/periokular/register/failure', [
+            'failure' => 'liveness_failed',
+            'liveness' => ['cause' => 'timeout', 'asked' => 'right', 'value' => 0.1],
+        ])->assertOk();
+
+        $this->assertDatabaseCount('auth_logs', 1);
+        $this->assertDatabaseHas('auth_logs', [
+            'user_id' => $user->id,
+            'method' => 'periocular-register',
+            'status' => 'failed',
+            'detail' => 'liveness_failed:timeout:right:0.100',
+        ]);
+        $this->assertDatabaseEmpty('periocular_credentials');
+    }
+
     public function test_an_unknown_liveness_cause_is_rejected(): void
     {
         [$user] = $this->enrolledUser();

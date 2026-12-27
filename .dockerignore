@@ -1,0 +1,25 @@
+.claude
+.env
+.env.*
+.git
+.mcp.json
+.phpunit.*
+bootstrap/cache/*.php
+database/*.sqlite*
+node_modules
+public/build
+public/hot
+public/models/*.task
+public/storage
+public/vendor
+research
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/logs/*
+storage/pail
+tests
+vendor
+
+# Keeps the empty folders Laravel writes to.
+!storage/**/.gitignore

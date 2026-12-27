@@ -1,4 +1,4 @@
-# Image for hosting providers that run Docker, e.g. Render (render.yaml). See "Pengaturan untuk hosting" in README.md.
+# Image for hosting providers that run Docker, e.g. Railway or Render. See "Pengaturan untuk hosting" in README.md.
 
 FROM node:22-slim AS assets
 WORKDIR /app
@@ -19,7 +19,7 @@ RUN apt-get update \
     && mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini" \
     && a2enmod headers rewrite
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
-ENV COMPOSER_ALLOW_SUPERUSER=1 PORT=10000
+ENV COMPOSER_ALLOW_SUPERUSER=1
 
 WORKDIR /var/www/html
 COPY composer.json composer.lock ./
@@ -31,6 +31,10 @@ COPY --from=assets /app/public/models/face_landmarker.task public/models/
 RUN composer dump-autoload --no-dev --optimize --no-interaction
 COPY scripts/docker-apache.conf /etc/apache2/sites-available/000-default.conf
 RUN echo 'Listen ${PORT}' > /etc/apache2/ports.conf
+
+# Settings every host needs; the host itself only has to supply APP_KEY and DB_URL.
+ENV APP_NAME="iGracias Auth POC" APP_ENV=production APP_DEBUG=false DB_CONNECTION=pgsql \
+    LOG_CHANNEL=stderr PORT=10000 SESSION_SECURE_COOKIE=true TRUSTED_PROXIES=*
 
 EXPOSE 10000
 CMD ["sh", "scripts/docker-start.sh"]

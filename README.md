@@ -121,19 +121,20 @@ dan cek 3D hanya menangkap gambar datar, bukan video wajah asli yang menoleh; pe
   dipakai: rahasia TOTP dan cookie perangkat tepercaya dienkripsi dengannya.
 - Build: `composer install --no-dev`, `npm ci`, `npm run build`. Deploy: `php artisan migrate --force`.
 
-### Gratis tanpa server sendiri: Render + Neon
+### Gratis tanpa server sendiri: Railway + Neon
 
-`Dockerfile` dan `render.yaml` sudah mengisi semua pengaturan di atas, kecuali alamat database.
+`Dockerfile` sudah mengisi semua pengaturan di atas. Yang perlu diisi hanya `APP_KEY` dan `DB_URL`.
 
 1. Buat database di [Neon](https://neon.com) (region Singapore), lalu salin *connection string*-nya. Matikan
    *connection pooling* supaya alamatnya tidak memuat `-pooler`.
-2. Di [Render](https://dashboard.render.com): **New > Blueprint**, pilih repo dan branch ini, lalu tempel alamat tadi
-   di `DB_URL`. Migrasi dijalankan otomatis setiap kali server menyala.
-3. Buka `https://<nama-layanan>.onrender.com`. Passkey dan data mata di perangkat terikat ke alamat itu, jadi
-   jangan ganti nama layanan setelah peserta mendaftar.
+2. Di [Railway](https://railway.com): buat proyek dari repo GitHub ini, lalu di **Settings** pilih branch, region
+   Singapore, dan **Generate Domain**. Domain harus ada sebelum server bisa menyala.
+3. Di **Variables**, isi `DB_URL` dengan alamat tadi dan `APP_KEY` dengan hasil `php artisan key:generate --show`,
+   lalu deploy. Migrasi dijalankan otomatis setiap kali server menyala.
 
-Server gratis tidur setelah 15 menit tanpa pengunjung dan butuh sekitar 1 menit untuk bangun; buka situsnya dulu
-sebelum sesi uji. Hasil `auth_logs` bisa diambil dari SQL Editor Neon.
+Passkey dan data mata di perangkat terikat ke domain itu, jadi jangan menggantinya setelah peserta mendaftar.
+Hasil `auth_logs` bisa diambil dari SQL Editor Neon. Alternatifnya Render lewat `render.yaml`, tetapi Render bisa
+meminta kartu untuk verifikasi.
 
 ## Catatan & keterbatasan
 

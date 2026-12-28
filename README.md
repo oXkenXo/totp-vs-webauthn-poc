@@ -121,20 +121,20 @@ dan cek 3D hanya menangkap gambar datar, bukan video wajah asli yang menoleh; pe
   dipakai: rahasia TOTP dan cookie perangkat tepercaya dienkripsi dengannya.
 - Build: `composer install --no-dev`, `npm ci`, `npm run build`. Deploy: `php artisan migrate --force`.
 
-### Gratis tanpa server sendiri: Railway + Neon
+### Gratis tanpa server sendiri: Vercel + Neon
 
-`Dockerfile` sudah mengisi semua pengaturan di atas. Yang perlu diisi hanya `APP_KEY` dan `DB_URL`.
+`Dockerfile` dan `vercel.json` sudah mengisi semua pengaturan di atas. Yang perlu diisi hanya `APP_KEY` dan `DB_URL`.
 
 1. Buat database di [Neon](https://neon.com) (region Singapore), lalu salin *connection string*-nya. Matikan
    *connection pooling* supaya alamatnya tidak memuat `-pooler`.
-2. Di [Railway](https://railway.com): buat proyek dari repo GitHub ini, lalu di **Settings** pilih branch, region
-   Singapore, dan **Generate Domain**. Domain harus ada sebelum server bisa menyala.
-3. Di **Variables**, isi `DB_URL` dengan alamat tadi dan `APP_KEY` dengan hasil `php artisan key:generate --show`,
-   lalu deploy. Migrasi dijalankan otomatis setiap kali server menyala.
+2. Di [Vercel](https://vercel.com/new): impor repo ini dan isi *Environment Variables*: `DB_URL` dengan alamat tadi dan
+   `APP_KEY` dengan hasil `php artisan key:generate --show`.
+3. Kalau berkas deploy belum ada di `main`, ganti *Production Branch* di pengaturan proyek, lalu deploy ulang.
+   Migrasi dijalankan otomatis setiap kali server menyala.
 
-Passkey dan data mata di perangkat terikat ke domain itu, jadi jangan menggantinya setelah peserta mendaftar.
-Hasil `auth_logs` bisa diambil dari SQL Editor Neon. Alternatifnya Render lewat `render.yaml`, tetapi Render bisa
-meminta kartu untuk verifikasi.
+Passkey dan data mata di perangkat terikat ke domain produksi, jadi jangan menggantinya setelah peserta mendaftar.
+Server tidur setelah 5 menit sepi; buka situsnya dulu sebelum sesi uji supaya waktu menyala tidak ikut terukur.
+Hasil `auth_logs` bisa diambil dari SQL Editor Neon. Image yang sama jalan di Railway, dan di Render lewat `render.yaml`.
 
 ## Catatan & keterbatasan
 

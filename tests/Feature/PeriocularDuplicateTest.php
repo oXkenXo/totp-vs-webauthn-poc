@@ -1,0 +1,139 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\Periocular\PeriocularRegisterController;
+use App\Models\PeriocularCredential;
+use App\Models\User;
+use App\Services\EcdsaVerifier;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+use Mockery\MockInterface;
+use Tests\TestCase;
+
+/** One face, one account, checked with eyes that the browser code enrolled (tests/js/make-periocular-fixture.mjs). */
+class PeriocularDuplicateTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const REFUSED = ['message' => 'Muka ini sudah terdaftar di akun lain. Hubungi admin.', 'duplicate_face' => true];
+
+    /** @var array<string, array<string, mixed>> */
+    private array $eyes;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->withoutVite();
+        $this->withSession(['auth.password_confirmed_at' => time()]);
+        $this->mock(EcdsaVerifier::class, fn (MockInterface $mock) => $mock->shouldReceive('verify')->andReturnTrue());
+        $this->eyes = json_decode(gzdecode(file_get_contents(base_path('tests/Fixtures/periocular-eyes.json.gz'))), true);
+    }
+
+    public function test_a_face_that_has_an_account_cannot_be_enrolled_for_another(): void
+    {
+        $alice = User::factory()->create();
+        $second = User::factory()->create();
+        $this->enroll($alice, $this->eyes['alice'])->assertCreated();
+
+        // Also refused in other light, while the first enrollment still waits for approval.
+        foreach (['alice', 'aliceAgain'] as $scan) {
+            $this->enroll($second, $this->eyes[$scan])->assertUnprocessable()->assertExactJson(self::REFUSED);
+        }
+
+        $this->assertDatabaseCount('periocular_credentials', 1);
+        $this->assertDatabaseHas('auth_logs', ['user_id' => $second->id, 'detail' => 'duplicate_face', 'matched_user_id' => $alice->id]);
+
+        // Only an admin sees whose account it is.
+        $this->get('/account/security')->assertDontSee($alice->name)->assertDontSee($alice->nim);
+        $admin = User::factory()->create();
+        config(['auth.admin_emails' => [$admin->email]]);
+        $this->actingAs($admin)->get('/admin/periokular')->assertSee("Mukanya cocok dengan akun {$alice->name}");
+    }
+
+    public function test_other_eyes_and_the_owners_own_eyes_can_be_enrolled(): void
+    {
+        $alice = User::factory()->create();
+        $bob = User::factory()->create();
+
+        $this->enroll($alice, $this->eyes['alice'])->assertCreated();
+        $this->enroll($bob, $this->eyes['bob'])->assertCreated();
+        $this->enroll($alice, $this->eyes['aliceAgain'])->assertCreated();
+
+        $alice->periocularCredential()->delete();
+        $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();
+    }
+
+    public function test_the_compared_eyes_must_be_the_enrolled_ones(): void
+    {
+        $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();
+        $user = User::factory()->create();
+
+        $this->enroll($user, ['projections' => $this->eyes['bob']['projections']] + $this->eyes['alice'])
+            ->assertUnprocessable()
+            ->assertJsonMissingPath('duplicate_face');
+        $this->actingAs($user)->postJson('/periokular/register', ['projections' => ['x']])->assertJsonValidationErrors('projections.0');
+        $this->assertDatabaseCount('periocular_credentials', 1);
+    }
+
+    public function test_an_extra_recording_cannot_be_of_someone_with_an_account(): void
+    {
+        $bob = User::factory()->create();
+        $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();
+        $this->enroll($bob, $this->eyes['bob'])->assertCreated();
+
+        $this->record($bob, $this->eyes['aliceInBobsAccount'])->assertUnprocessable()->assertExactJson(self::REFUSED);
+        $this->record($bob, $this->eyes['bobsNewSession'])->assertCreated()->assertJsonPath('label', 'session-1');
+
+        // Nobody else's eyes either, with or without an account.
+        $this->record($bob, $this->eyes['strangerInBobsAccount'])
+            ->assertUnprocessable()
+            ->assertExactJson(['message' => 'Mata tidak cocok dengan akun ini.']);
+        $this->assertCount(2, $bob->periocularCredential()->sole()->helper_data['templates']);
+
+        $session = ['projections' => null] + $this->eyes['bobsNewSession'];
+        $this->record($bob, $session)->assertJsonValidationErrors('projections');
+    }
+
+    public function test_the_eyes_are_not_stored(): void
+    {
+        $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();
+
+        $stored = json_encode([PeriocularCredential::sole()->getAttributes(), DB::table('auth_logs')->get()]);
+        $this->assertStringNotContainsString(substr($this->eyes['alice']['projections'], 0, 40), stripslashes($stored));
+        $this->assertTrue(cache()->lock(PeriocularRegisterController::LOCK)->get(), 'the lock is released');
+    }
+
+    /**
+     * @param  array{helper: array<string, mixed>, projections: string}  $eyes
+     */
+    private function enroll(User $user, array $eyes): TestResponse
+    {
+        $this->actingAs($user)->postJson('/periokular/register/options')->assertOk();
+
+        return $this->postJson('/periokular/register', [
+            'public_key' => '04'.str_repeat('ab', 64),
+            'signature' => str_repeat('ab', 64),
+            'model_version' => 'test-v1',
+            'helper_data' => $eyes['helper'],
+            'projections' => [$eyes['projections']],
+        ]);
+    }
+
+    /**
+     * @param  array{template: array<string, mixed>, projections: ?string}  $eyes
+     */
+    private function record(User $user, array $eyes): TestResponse
+    {
+        $this->actingAs($user)->postJson('/periokular/templates/options')->assertOk();
+
+        return $this->postJson('/periokular/templates', [
+            'kind' => 'session',
+            'template' => $eyes['template'],
+            'signature' => str_repeat('ab', 64),
+            ...($eyes['projections'] === null ? [] : ['projections' => [$eyes['projections']]]),
+        ]);
+    }
+}

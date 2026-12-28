@@ -22,11 +22,18 @@ class AuthLog extends Model
         'ber',
         'ip_address',
         'user_agent',
+        'matched_user_id',
     ];
 
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /** The account that the refused eyes already belong to (detail "duplicate_face"). */
+    public function matchedUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'matched_user_id');
     }
 
     public static function record(

@@ -1,7 +1,7 @@
 // Stores one more template for an account whose secret is unlocked, signed with the periocular key.
 
 import { postJson } from './api.js';
-import { addTemplate, templateDigest } from './fuzzy-extractor.js';
+import { addTemplate, packProjections, templateDigest } from './fuzzy-extractor.js';
 import { buildMessage, signMessage } from './keys.js';
 
 /**
@@ -13,5 +13,8 @@ export function saveTemplate({ kind, challenge, storeUrl, secret, privateKey, fe
     const { label, ...template } = addTemplate(secret, kind, features);
     const signature = signMessage(buildMessage('adapt', `${challenge}|${templateDigest(template)}`), privateKey);
 
-    return postJson(storeUrl, { kind, template, signature });
+    // A recording made on purpose is compared with the other accounts, so it cannot be someone else's.
+    const projections = kind === 'session' ? { projections: [packProjections(features)] } : {};
+
+    return postJson(storeUrl, { kind, template, signature, ...projections });
 }

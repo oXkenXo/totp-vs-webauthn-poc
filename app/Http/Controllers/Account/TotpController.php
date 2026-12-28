@@ -54,8 +54,6 @@ class TotpController extends Controller
 
     public function disable(Request $request): RedirectResponse
     {
-        $request->validate(['password' => ['required', 'current_password']]);
-
         $request->user()->forceFill([
             'totp_secret' => null,
             'totp_enabled' => false,

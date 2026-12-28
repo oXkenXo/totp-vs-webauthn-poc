@@ -85,13 +85,31 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   `liveness_failed:timeout:left:0.081` (diminta toleh kiri, paling jauh 0,081; batasnya `turnThreshold`),
   `liveness_failed:wrong_movement:left>right:0.231`, `liveness_failed:not_centered:up:0.140`, atau
   `liveness_failed:flat:0.006`. Cari semuanya dengan `detail like 'liveness_failed%'`.
+- **Satu muka, satu akun, di semua perangkat** (`App\Services\PeriocularMatcher`): saat mendaftar atau menambah rekaman,
+  browser mengirim angka ciri mata sekali. Server mencocokkannya dengan semua akun lain di memori, lalu membuangnya.
+  Kalau cocok, ditolak (`duplicate_face` di `auth_logs`) dan admin melihat akun yang bentrok. Untuk laporan: pada saat
+  itu server harus dipercaya, karena angka ciri mata membuka rahasia akun sehingga pelindung yang tersisa hanya PIN.
 - Kunci privat dibuat ulang dari mata + PIN setiap login, dipakai untuk satu tanda tangan, lalu dihapus.
 - Server hanya menyimpan **kunci publik** dan **helper data** (`periocular_credentials`) dan memverifikasi
-  tanda tangan (`App\Services\EcdsaVerifier`). Gambar mata, fitur, PIN, dan kunci privat tidak pernah dikirim.
+  tanda tangan (`App\Services\EcdsaVerifier`). Gambar mata, PIN, dan kunci privat tidak pernah dikirim; ciri mata hanya
+  dikirim saat mendaftar atau menambah rekaman (lihat atas) dan tidak disimpan.
 - **Data bantu tidak diberikan ke orang yang cuma tahu email.** Data itu bisa dipakai menebak mata tanpa batas di
   luar website, jadi `/periokular/login/options` meminta password akun, kecuali dari perangkat tepercaya
-  (`App\Services\PeriocularDevice`: cookie terenkripsi 90 hari per akun, batal kalau daftar ulang).
-- **Kunci akun** (`App\Services\LoginLockout`): 10 password salah atau 5 tanda tangan salah (PIN keliru) mengunci
+  (`App\Services\PeriocularDevice`: cookie terenkripsi 90 hari per akun, batal kalau daftar ulang). Sesi yang sudah masuk
+  pun hanya mendapatnya dari perangkat tepercaya atau dalam 15 menit setelah password atau mata dicek.
+- **Rekaman tambahan harus mata pemilik**: server menolak rekaman yang tidak membuka data akun itu. Kunci pendaftaran
+  tidak lagi disimpan di browser.
+- **Keluar dari semua perangkat lain** (`App\Services\UserSessions`): tombol di Keamanan Akun, juga otomatis saat mata
+  didaftarkan ulang atau dicabut admin. Butuh `SESSION_DRIVER=database`.
+- **Pendaftaran mata disetujui admin** (`/admin/periokular`): server tidak bisa tahu mata siapa yang didaftarkan,
+  jadi admin melihat pemindaiannya, mencocokkan kartu mahasiswa, lalu mengisi kode 6 angka yang muncul di layar
+  pendaftar (berlaku 15 menit). Daftar ulang perlu disetujui lagi, dan admin tidak bisa menyetujui akunnya sendiri.
+  Admin ditentukan lewat `ADMIN_EMAILS` (pisahkan dengan koma); **buat akunnya dulu**, baru tulis emailnya, karena
+  email tidak diverifikasi. Pendaftaran lama tetap aktif dan bisa dicabut dari halaman itu.
+- **Mengubah cara login butuh password** (`ConfirmPasswordController`): mendaftar, mengganti, atau menghapus mata,
+  passkey, dan TOTP (juga menambah rekaman) meminta password kalau terakhir diisi lebih dari 15 menit lalu.
+- **PIN mudah ditebak ditolak** saat daftar (`pin.js`), di browser saja karena server tidak pernah menerima PIN.
+- **Kunci akun** (`App\Services\LoginLockout`): 10 password salah, 5 tanda tangan salah (PIN keliru), atau 5 kode TOTP salah mengunci
   akun 15 menit dari semua alamat IP. Perangkat tepercaya dihitung terpisah, jadi pemilik tetap bisa masuk saat
   orang lain memicu kunci. Kegagalan `not_recognized` dan sejenisnya tidak dihitung, supaya uji penyusup tetap bisa.
 - Halaman: `/periokular/daftar` (setelah login) dan `/periokular/masuk`. Semua percobaan tercatat di `auth_logs`

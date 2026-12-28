@@ -6,9 +6,9 @@
         data-adapt-store-url="{{ route('periocular.templates.store') }}">
         @include('partials.research-warning')
 
-        <h1 class="mb-1 text-lg font-semibold text-red-700">Masuk dengan Biometrik Periokular</h1>
+        <h1 class="mb-1 text-lg font-semibold text-brand-700">Masuk dengan Biometrik Periokular</h1>
         <p class="mb-4 text-sm text-gray-600">
-            Isi email dan PIN, lalu tatap kamera. Di perangkat yang belum dipercaya, password juga diperlukan. Ikuti 2 gerakan singkat di atas kamera, lalu tatap lurus untuk verifikasi.
+            Isi email dan PIN, lalu tatap kamera. Ikuti 2 gerakan singkat di atas kamera, lalu tatap lurus untuk verifikasi.
         </p>
 
         @include('periocular.partials.camera')
@@ -25,12 +25,13 @@
                     class="mt-1 w-full rounded border border-gray-300">
             </div>
             <div class="flex items-end">
-                <button id="periocular-start" class="w-full rounded bg-red-700 py-2 font-medium text-white hover:bg-red-800 disabled:opacity-50">
+                <button id="periocular-start" class="w-full rounded bg-brand-700 py-2 font-medium text-white hover:bg-brand-800 disabled:opacity-50">
                     Masuk
                 </button>
             </div>
-            <div id="periocular-password" class="space-y-2 sm:col-span-3" @if (! $askPassword) hidden @endif>
+            <div id="periocular-password" class="space-y-2 sm:col-span-3" hidden>
                 <label class="block text-sm font-medium" for="password">Password akun</label>
+                <p class="text-xs text-gray-500">Hanya diminta di perangkat yang belum kamu percayai, supaya orang yang cuma tahu emailmu tidak bisa mencoba-coba.</p>
                 <input id="password" name="password" type="password" autocomplete="current-password"
                     class="w-full rounded border border-gray-300">
                 <label class="flex items-start gap-2 text-sm text-gray-600">
@@ -52,7 +53,7 @@
         </form>
 
         <p class="mt-4 text-center text-sm text-gray-600">
-            <a href="{{ route('login') }}" class="text-red-700 hover:underline">Kembali ke metode login lain</a>
+            <a href="{{ route('login') }}" class="text-brand-700 hover:underline">Kembali ke metode login lain</a>
         </p>
     </div>
 

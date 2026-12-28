@@ -18,7 +18,8 @@
 // On LFW (news photos, one photo per login, enrollment from 5 photos) this rejects about 29% of
 // owners and lets in about 0.08% of others; the previous version rejected 74.5% and let in 1.15%.
 //
-// The secret never leaves the browser. It is combined with the PIN in keys.js.
+// The secret is never sent, though at enrollment the server could work it out from the projections
+// (see packProjections). It is combined with the PIN in keys.js.
 
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hmac } from '@noble/hashes/hmac.js';
@@ -102,6 +103,20 @@ function averageProjections(featureSamples, seed, count, onlyIndices = null) {
     const std = Array.from(squares, (sq, p) => Math.sqrt(Math.max(sq / n - mean[p] ** 2, 0)));
 
     return { mean, std };
+}
+
+/**
+ * The eyes as the server compares them, once, with every other account: the average projection onto
+ * each hyperplane, as base64 of little-endian 16-bit integers. See app/Services/PeriocularMatcher.php.
+ */
+export function packProjections(featureSamples) {
+    const { projectionCount, projectionSeed } = PERIOCULAR_CONFIG.fuzzyExtractor;
+    const { mean } = averageProjections(featureSamples, projectionSeed, projectionCount);
+    const largest = mean.reduce((max, value) => Math.max(max, Math.abs(value)), 1e-12);
+    const view = new DataView(new ArrayBuffer(2 * projectionCount));
+    mean.forEach((value, i) => view.setInt16(2 * i, Math.round((value / largest) * 32767), true));
+
+    return btoa(Array.from(new Uint8Array(view.buffer), (byte) => String.fromCharCode(byte)).join(''));
 }
 
 function packBits(bits) {
@@ -203,7 +218,7 @@ export function decodeSoftBits(soft) {
 }
 
 /** Whether this is the secret that the helper data locks. */
-export const opensHelper = (secret, helper) => checkValue(hexToBytes(helper.salt), secret) === helper.check;
+const opensHelper = (secret, helper) => checkValue(hexToBytes(helper.salt), secret) === helper.check;
 
 /** Label of the attempt that adds up all templates. */
 export const COMBINED = 'combined';

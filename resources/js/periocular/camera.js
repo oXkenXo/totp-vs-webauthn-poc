@@ -4,7 +4,7 @@
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { PERIOCULAR_CONFIG } from './config.js';
 import {
-    ACTIONS, eyeSpan, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, strongestOther,
+    ACTIONS, blinkThresholds, eyeSpan, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, strongestOther,
     toPixels,
 } from './liveness.js';
 import { keepSharpest, lightImbalance, placementProblem, sharpness } from './quality.js';
@@ -132,6 +132,15 @@ export class EyeCamera {
         this.landmarker = null;
         this.lastTimestamp = 0;
         this.guideState = 'idle';
+        this.interrupted = false;
+        // Closing, leaving or hiding the page must switch the camera off at once, without relying on
+        // the browser to do it. The running scan then fails in ensureActive().
+        this.onLeave = (event) => {
+            if (event.type === 'pagehide' || document.hidden) {
+                this.interrupted = true;
+                this.stop();
+            }
+        };
 
         const { width, height } = PERIOCULAR_CONFIG.crop;
         this.cropCanvas = document.createElement('canvas');
@@ -145,6 +154,10 @@ export class EyeCamera {
             throw new PeriocularError('camera_error', 'Browser ini tidak mendukung akses kamera (butuh HTTPS).');
         }
 
+        this.interrupted = false;
+        window.addEventListener('pagehide', this.onLeave);
+        document.addEventListener('visibilitychange', this.onLeave);
+
         try {
             this.stream = await navigator.mediaDevices.getUserMedia({
                 video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
@@ -154,16 +167,40 @@ export class EyeCamera {
             throw new PeriocularError('camera_error', 'Izin kamera ditolak atau kamera tidak tersedia.');
         }
 
+        // The page may have been left while the permission prompt was open.
+        if (this.interrupted || document.hidden) {
+            this.interrupted = true;
+            this.stop();
+        }
+
+        this.ensureActive();
         this.video.srcObject = this.stream;
-        await this.video.play();
+
+        try {
+            await this.video.play();
+        } catch (error) {
+            this.ensureActive();
+            throw error;
+        }
+
         this.overlay.width = this.video.videoWidth;
         this.overlay.height = this.video.videoHeight;
         this.showGuide('idle');
         this.landmarker ??= await createLandmarker();
         await sleep(PERIOCULAR_CONFIG.capture.settleMs);
+        this.ensureActive();
+    }
+
+    /** Throws when the camera was switched off because the user left the page during a scan. */
+    ensureActive() {
+        if (this.interrupted) {
+            throw new PeriocularError('camera_error', 'Kamera dimatikan karena halaman ini ditinggalkan. Tetap di halaman ini, lalu coba lagi.');
+        }
     }
 
     stop() {
+        window.removeEventListener('pagehide', this.onLeave);
+        document.removeEventListener('visibilitychange', this.onLeave);
         this.stream?.getTracks().forEach((track) => track.stop());
         this.stream = null;
         this.video.srcObject = null;
@@ -175,6 +212,7 @@ export class EyeCamera {
      * @returns {{faces: number, landmarks: ?Array, blink: number}}
      */
     detect() {
+        this.ensureActive();
         const timestamp = Math.max(performance.now(), this.lastTimestamp + 1);
         this.lastTimestamp = timestamp;
         const result = this.landmarker.detectForVideo(this.video, timestamp);
@@ -406,6 +444,7 @@ export async function runLivenessChallenge(camera, onStatus) {
 
     // Frontal reference: median nose position over a few frames.
     const frontal = [];
+    const frontalBlinks = [];
     let frontalLandmarks = null;
 
     while (frontal.length < 6) {
@@ -413,6 +452,7 @@ export async function runLivenessChallenge(camera, onStatus) {
 
         if (result) {
             frontal.push(noseOffset(result.landmarks, w(), h()));
+            frontalBlinks.push(result.blink);
             frontalLandmarks = result.landmarks;
         }
 
@@ -420,6 +460,7 @@ export async function runLivenessChallenge(camera, onStatus) {
     }
 
     const baseline = { dx: median(frontal.map((o) => o.dx)), dy: median(frontal.map((o) => o.dy)) };
+    const blinkLimits = blinkThresholds(median(frontalBlinks));
     let flattest = Infinity;
 
     for (const [index, action] of challenge.entries()) {
@@ -428,6 +469,8 @@ export async function runLivenessChallenge(camera, onStatus) {
         camera.showGuide('idle');
 
         const deadline = performance.now() + config.stepTimeoutMs;
+        const hintAt = performance.now() + config.hintAfterMs;
+        let hinted = false;
         let eyesClosed = false;
         let done = false;
         let furthest = 0; // how close the asked movement came, logged when time runs out
@@ -435,14 +478,19 @@ export async function runLivenessChallenge(camera, onStatus) {
         while (!done && performance.now() < deadline) {
             const result = frame();
 
+            if (!hinted && performance.now() >= hintAt) {
+                hinted = true;
+                onStatus(`${label} (${action === 'blink' ? 'tahan tertutup lebih lama' : 'gerakkan kepala lebih jauh'})`);
+            }
+
             if (result) {
                 const moved = movement(noseOffset(result.landmarks, w(), h()), baseline);
                 furthest = Math.max(furthest, action === 'blink' ? result.blink : moved[action]);
 
                 if (action === 'blink') {
-                    if (!eyesClosed && result.blink > config.closedThreshold) {
+                    if (!eyesClosed && result.blink > blinkLimits.closed) {
                         eyesClosed = true;
-                    } else if (eyesClosed && result.blink < config.openThreshold) {
+                    } else if (eyesClosed && result.blink < blinkLimits.open) {
                         done = true;
                     }
                 } else {
@@ -485,7 +533,7 @@ export async function runLivenessChallenge(camera, onStatus) {
         playChime('step');
 
         if (index < challenge.length - 1 || action !== 'blink') {
-            await returnToCenter(action, frame, baseline, w, h, onStatus);
+            await returnToCenter(action, frame, baseline, blinkLimits.open, w, h, onStatus);
         }
     }
 
@@ -500,7 +548,7 @@ export async function runLivenessChallenge(camera, onStatus) {
 }
 
 /** Waits until the user faces the camera again, so the next movement starts from the front. */
-async function returnToCenter(action, frame, baseline, w, h, onStatus) {
+async function returnToCenter(action, frame, baseline, eyesOpenBelow, w, h, onStatus) {
     const { centerTimeoutMs, centerThreshold } = PERIOCULAR_CONFIG.liveness;
     const deadline = performance.now() + centerTimeoutMs;
     let steady = 0;
@@ -515,7 +563,7 @@ async function returnToCenter(action, frame, baseline, w, h, onStatus) {
             const moved = movement(noseOffset(result.landmarks, w(), h()), baseline);
             const offCenter = Math.max(Math.abs(moved.left), Math.abs(moved.up));
             closest = Math.min(closest, offCenter);
-            steady = offCenter < centerThreshold && result.blink < PERIOCULAR_CONFIG.liveness.openThreshold ? steady + 1 : 0;
+            steady = offCenter < centerThreshold && result.blink < eyesOpenBelow ? steady + 1 : 0;
 
             if (steady >= 2) {
                 return;

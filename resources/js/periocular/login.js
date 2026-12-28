@@ -7,7 +7,6 @@
 import { PERIOCULAR_CONFIG } from './config.js';
 import { EyeCamera, PeriocularError, captureEyeCrops, playChime, runLivenessChallenge, waitForFace } from './camera.js';
 import { loadFeatureExtractor } from './features.js';
-import { forgetExpiredSecrets } from './device-secret.js';
 import { COMBINED, reproduce } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
 import { postJson, reportFailure } from './api.js';
@@ -58,7 +57,6 @@ async function learnCondition(secret, privateKey, features) {
 
 // Start the download while the user fills in the form; a failure is reported when it is needed.
 loadFeatureExtractor().catch(() => {});
-forgetExpiredSecrets().catch(() => {});
 
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -167,6 +165,13 @@ form.addEventListener('submit', async (event) => {
         if (error.passwordRequired) {
             passwordFields.hidden = false;
             form.password.focus();
+
+            // Not an error yet: every device starts with only email and PIN.
+            if (!password) {
+                button.disabled = false;
+
+                return setStatus(error.message, 'info');
+            }
         }
 
         setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');

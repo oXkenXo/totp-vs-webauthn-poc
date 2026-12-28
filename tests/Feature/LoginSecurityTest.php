@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class LoginSecurityTest extends TestCase
@@ -23,6 +25,51 @@ class LoginSecurityTest extends TestCase
 
         $response->assertSessionHasErrors(['email' => 'Terlalu banyak percobaan. Coba lagi dalam 60 detik.']);
         $this->assertGuest();
+    }
+
+    public function test_an_unknown_email_costs_the_same_password_hashing_as_a_known_one(): void
+    {
+        $user = User::factory()->create();
+        Hash::spy();
+        Hash::shouldReceive('check')->once()->andReturnFalse();
+        Hash::shouldReceive('make')->twice()->andReturn('x');
+
+        foreach ([$user->email, 'nobody@example.com'] as $email) {
+            $this->post(route('login'), ['email' => $email, 'password' => 'wrong-password'])
+                ->assertSessionHasErrors(['email' => 'Email atau password salah.']);
+        }
+
+        $this->postJson('/periokular/login/options', ['email' => 'nobody@example.com', 'password' => 'wrong-password'])->assertUnprocessable();
+    }
+
+    public function test_an_email_is_one_account_whatever_its_capitals(): void
+    {
+        $account = ['name' => 'Budi', 'prodi' => 'TI', 'kelas' => 'A', 'password' => 'secret-password-123', 'password_confirmation' => 'secret-password-123'];
+
+        $this->post(route('register'), ['nim' => '1', 'email' => 'Budi@Example.com'] + $account)->assertRedirect(route('dashboard'));
+        $this->post(route('logout'));
+        $this->post(route('register'), ['nim' => '2', 'email' => 'BUDI@example.com'] + $account)->assertSessionHasErrors('email');
+
+        $this->assertSame('budi@example.com', User::sole()->email);
+        $this->post(route('login'), ['email' => 'BUDI@example.com', 'password' => 'secret-password-123'])->assertRedirect(route('dashboard'));
+    }
+
+    public function test_old_emails_become_lowercase_unless_that_would_make_two_accounts_the_same(): void
+    {
+        $ids = User::factory()->count(3)->create()->modelKeys();
+
+        foreach (['Ani@example.com', 'Budi@example.com', 'budi@example.com'] as $i => $email) {
+            DB::table('users')->where('id', $ids[$i])->update(['email' => $email]);
+        }
+
+        (require database_path('migrations/2026_12_28_144227_lowercase_user_emails.php'))->up();
+
+        $this->assertSame(['ani@example.com', 'Budi@example.com', 'budi@example.com'], User::orderBy('id')->pluck('email')->all());
+        $this->assertSame($ids[1], User::findByEmail('Budi@example.com')->id);
+        $this->assertSame($ids[2], User::findByEmail('BUDI@example.com')->id);
+
+        config(['auth.admin_emails' => ['budi@example.com']]);
+        $this->assertFalse(User::find($ids[1])->isAdmin());
     }
 
     public function test_passkey_login_is_rate_limited_with_a_json_message(): void
@@ -64,6 +111,7 @@ class LoginSecurityTest extends TestCase
             ->assertJsonPath('userVerification', 'required');
 
         $this->actingAs(User::factory()->create())
+            ->withSession(['auth.password_confirmed_at' => time()])
             ->postJson(route('webauthn.register.options'))
             ->assertOk()
             ->assertJsonPath('authenticatorSelection.userVerification', 'required');

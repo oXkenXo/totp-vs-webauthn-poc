@@ -6,9 +6,11 @@ use App\Models\AuthLog;
 use App\Models\PeriocularCredential;
 use App\Models\User;
 use App\Services\PeriocularDevice;
+use App\Services\PeriocularMatcher;
 use App\Services\PeriocularTemplates;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -48,6 +50,14 @@ class PeriocularAuthTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
+        $this->withSession(['auth.password_confirmed_at' => time()]);
+
+        // The templates here are too small to decode; PeriocularDuplicateTest compares real ones.
+        $this->mock(PeriocularMatcher::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('belongTogether')->andReturnTrue();
+            $mock->shouldReceive('findOtherAccount')->andReturnNull();
+            $mock->shouldReceive('openAccount')->andReturnTrue();
+        });
     }
 
     public function test_guests_cannot_register_a_periocular_credential(): void
@@ -67,6 +77,7 @@ class PeriocularAuthTest extends TestCase
             'signature' => $this->sign($key, $this->message('register', $challenge)),
             'model_version' => 'pixel-grid-v1-48x24',
             'helper_data' => self::HELPER,
+            'projections' => [self::blankProjections()],
         ])->assertCreated();
 
         $this->assertDatabaseHas('periocular_credentials', ['user_id' => $user->id, 'public_key' => $key['public_hex']]);
@@ -85,6 +96,7 @@ class PeriocularAuthTest extends TestCase
             'signature' => $this->sign($key, $this->message('register', $challenge)),
             'model_version' => 'pixel-grid-v1-48x24',
             'helper_data' => ['templates' => [['indices' => [0, 1, 2]] + self::TEMPLATE]] + self::HELPER,
+            'projections' => [self::blankProjections()],
         ])->assertUnprocessable();
 
         $this->assertDatabaseCount('periocular_credentials', 0);
@@ -105,6 +117,7 @@ class PeriocularAuthTest extends TestCase
             'signature' => $this->sign($key, $this->message('register', $challenge)),
             'model_version' => 'fusion-v1',
             'helper_data' => $helper,
+            'projections' => [self::blankProjections()],
         ])->assertCreated();
 
         $this->assertEquals($helper, $user->periocularCredential->helper_data);
@@ -131,6 +144,7 @@ class PeriocularAuthTest extends TestCase
             'signature' => $this->sign($key, $this->message('register', $challenge)),
             'model_version' => 'fusion-v2',
             'helper_data' => $helper,
+            'projections' => [self::blankProjections()],
         ])->assertCreated();
 
         $this->assertEquals($helper, $user->periocularCredential->helper_data);
@@ -239,6 +253,22 @@ class PeriocularAuthTest extends TestCase
             ->assertJson(['helper_data' => self::HELPER, 'model_version' => 'pixel-grid-v1-48x24']);
     }
 
+    public function test_a_session_left_open_does_not_get_the_helper_data(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+        $this->withSession(['auth.password_confirmed_at' => 0]);
+
+        $this->actingAs($user)->postJson('/periokular/templates/options')->assertStatus(423)->assertJsonMissingPath('helper_data');
+        $this->get('/periokular/tambah')->assertRedirect(route('password.confirm'));
+
+        // Right after the eyes opened the account it may, so the login's scan can be learned, but not for long.
+        $this->post('/logout');
+        $this->attemptLogin($user, $key)->assertOk();
+        $this->postJson('/periokular/templates/options')->assertOk()->assertJsonPath('helper_data', self::HELPER);
+        $this->travel(16)->minutes();
+        $this->postJson('/periokular/templates/options')->assertStatus(423);
+    }
+
     public function test_guests_cannot_add_templates(): void
     {
         $this->postJson('/periokular/templates/options')->assertUnauthorized();
@@ -279,6 +309,7 @@ class PeriocularAuthTest extends TestCase
         $challenge = $this->postJson('/periokular/templates/options')->assertOk()->json('challenge');
 
         return [
+            'projections' => [self::blankProjections()],
             'kind' => $kind,
             'template' => $template,
             'signature' => $this->sign($key, $this->message('adapt', $challenge.'|'.PeriocularTemplates::digest($template))),
@@ -297,6 +328,7 @@ class PeriocularAuthTest extends TestCase
             'signature' => $this->sign($key, $this->message('register', $challenge)),
             'model_version' => 'fusion-v1',
             'helper_data' => ['templates' => $templates] + self::HELPER,
+            'projections' => [self::blankProjections()],
         ])->assertUnprocessable();
 
         $this->assertDatabaseCount('periocular_credentials', 0);
@@ -351,6 +383,7 @@ class PeriocularAuthTest extends TestCase
             'signature' => $this->sign($this->newKey(), $this->message('register', $challenge)),
             'model_version' => 'pixel-grid-v1-48x24',
             'helper_data' => self::HELPER,
+            'projections' => [self::blankProjections()],
         ])->assertUnprocessable();
 
         $this->assertDatabaseCount('periocular_credentials', 0);
@@ -366,6 +399,7 @@ class PeriocularAuthTest extends TestCase
             'signature' => $this->sign($key, $this->message('register', $challenge)),
             'model_version' => 'pixel-grid-v1-48x24',
             'helper_data' => self::HELPER,
+            'projections' => [self::blankProjections()],
         ];
 
         $this->postJson('/periokular/register', $payload)->assertCreated();
@@ -513,6 +547,34 @@ class PeriocularAuthTest extends TestCase
         $this->assertDatabaseEmpty('periocular_credentials');
     }
 
+    public function test_login_methods_cannot_be_changed_from_an_open_session_without_the_password(): void
+    {
+        [$user] = $this->enrolledUser();
+        $this->actingAs($user)->withSession(['auth.password_confirmed_at' => time() - 901]);
+
+        $this->postJson('/periokular/register/options')->assertStatus(423);
+        $this->postJson('/webauthn/register/options')->assertStatus(423);
+        $this->delete('/periokular')->assertRedirect(route('password.confirm'));
+        $this->assertDatabaseCount('periocular_credentials', 1);
+
+        $this->get('/periokular/daftar')->assertRedirect(route('password.confirm'));
+        $this->get('/account/confirm-password')->assertOk()->assertSee($user->email);
+        $this->post('/account/confirm-password', ['password' => 'wrong'])->assertSessionHasErrors('password');
+        $this->get('/periokular/daftar')->assertRedirect(route('password.confirm'));
+        $this->post('/account/confirm-password', ['password' => 'password'])->assertRedirect('/periokular/daftar');
+        $this->get('/periokular/daftar')->assertOk();
+    }
+
+    public function test_eyes_enrolled_again_during_a_login_do_not_skip_the_approval(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+        $challenge = $this->postJson('/periokular/login/options', self::credentials($user))->assertOk()->json('challenge');
+        $user->periocularCredential()->update(PeriocularCredential::awaitingApproval());
+
+        $this->postJson('/periokular/login', ['signature' => $this->sign($key, $this->message('login', $challenge))])->assertUnprocessable();
+        $this->assertGuest();
+    }
+
     public function test_an_unknown_liveness_cause_is_rejected(): void
     {
         [$user] = $this->enrolledUser();
@@ -596,7 +658,7 @@ class PeriocularAuthTest extends TestCase
             $this->postJson('/periokular/login/options', ['email' => $email])
                 ->assertUnprocessable()
                 ->assertExactJson([
-                    'message' => 'Perangkat ini belum dipercaya untuk akun itu. Isi password juga.',
+                    'message' => 'Perangkat ini belum dikenal. Isi password akun, lalu tekan Masuk lagi.',
                     'password_required' => true,
                 ]);
         }
@@ -620,9 +682,16 @@ class PeriocularAuthTest extends TestCase
         [$user, $key] = $this->enrolledUser();
         $this->trustThisDevice($user, $key);
 
-        $this->get('/periokular/masuk')->assertViewHas('askPassword', false);
         $options = $this->postJson('/periokular/login/options', ['email' => $user->email])->assertOk();
         $this->assertEquals(self::HELPER, $options->json('helper_data'));
+    }
+
+    public function test_registration_does_not_preselect_trusting_the_device(): void
+    {
+        $response = $this->actingAs(User::factory()->create())->get('/periokular/daftar')->assertOk();
+
+        $this->assertMatchesRegularExpression('/<input id="remember"[^>]*>/', $response->getContent());
+        $this->assertDoesNotMatchRegularExpression('/<input id="remember"[^>]*\bchecked\b/', $response->getContent());
     }
 
     public function test_a_device_is_not_trusted_unless_the_user_asks(): void
@@ -659,9 +728,12 @@ class PeriocularAuthTest extends TestCase
             'model_version' => 'fusion-v1',
             'helper_data' => ['salt' => $salt] + self::HELPER,
             'trust_device' => true,
+            'projections' => [self::blankProjections()],
         ])->assertCreated()->getCookie('periocular_device_'.$user->id);
 
         $this->post('/logout');
+        $this->assertFalse($user->periocularCredential()->sole()->isApproved());
+        $user->periocularCredential()->update(['approved_at' => now()]);
         $this->withCredentials()->withCookie($cookie->getName(), $cookie->getValue())
             ->postJson('/periokular/login/options', ['email' => $user->email])
             ->assertOk()
@@ -837,9 +909,15 @@ class PeriocularAuthTest extends TestCase
             'public_key' => $key['public_hex'],
             'helper_data' => self::HELPER,
             'model_version' => 'pixel-grid-v1-48x24',
+            'approved_at' => now(),
         ]);
 
         return [$user, $key];
+    }
+
+    private static function blankProjections(): string
+    {
+        return base64_encode(str_repeat("\0", 2 * 8192));
     }
 
     private function message(string $purpose, string $challenge): string

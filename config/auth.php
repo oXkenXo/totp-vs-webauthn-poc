@@ -6,6 +6,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Admins
+    |--------------------------------------------------------------------------
+    |
+    | Comma-separated emails of the accounts that approve eye enrollments. Emails
+    | are not verified, so create the account first and only then list it here.
+    |
+    */
+
+    'admin_emails' => array_values(array_filter(array_map('trim', explode(',', strtolower((string) env('ADMIN_EMAILS', '')))))),
+
+    /*
+    |--------------------------------------------------------------------------
     | Authentication Defaults
     |--------------------------------------------------------------------------
     |

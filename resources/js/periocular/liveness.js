@@ -20,7 +20,7 @@ export const ACTIONS = {
     right: 'Toleh ke KANAN',
     up: 'Lihat ke ATAS',
     down: 'Lihat ke BAWAH',
-    blink: 'KEDIPKAN mata',
+    blink: 'PEJAMKAN mata sebentar, lalu BUKA',
 };
 
 const TURNS = ['left', 'right'];
@@ -80,21 +80,42 @@ const thresholdOf = (name) => {
     return TURNS.includes(name) ? turnThreshold : pitchThreshold;
 };
 
+const OPPOSITE = { left: 'right', right: 'left', up: 'down', down: 'up' };
+
+/** How far `other` may move while `action` is asked, before it counts as the wrong movement. */
+const wrongLimit = (action, other) => {
+    const { wrongMovementFactor, crossMovementFactor } = PERIOCULAR_CONFIG.liveness;
+
+    return thresholdOf(other) * (other === OPPOSITE[action] ? wrongMovementFactor : crossMovementFactor);
+};
+
 /**
- * The largest movement other than the asked one, compared with its own threshold.
+ * The movement other than the asked one that comes closest to its own limit, or passes it furthest.
  * @returns {{name: string, value: number}}
  */
 export function strongestOther(action, moved) {
-    const [name] = ['left', 'right', 'up', 'down']
+    const [name] = Object.keys(OPPOSITE)
         .filter((other) => other !== action)
-        .sort((a, b) => moved[b] / thresholdOf(b) - moved[a] / thresholdOf(a));
+        .sort((a, b) => moved[b] / wrongLimit(action, b) - moved[a] / wrongLimit(action, a));
 
     return { name, value: moved[name] };
 }
 
 /**
+ * Eye-closure scores that count as closed and as open again, given the score with open eyes.
+ * @param {number} openScore
+ * @returns {{closed: number, open: number}}
+ */
+export function blinkThresholds(openScore) {
+    const { closedRise, minClosed, openRise, minOpen } = PERIOCULAR_CONFIG.liveness.blink;
+
+    return { closed: Math.max(minClosed, openScore + closedRise), open: Math.max(minOpen, openScore + openRise) };
+}
+
+/**
  * State of one movement step: 'done' when the asked movement is large enough, 'wrong' when a
- * different movement clearly happened first (a replayed video moving on its own).
+ * different movement clearly happened first (a replayed video moving on its own). Movement along
+ * the other axis needs to be larger to count as wrong, see crossMovementFactor.
  * @returns {'done'|'wrong'|'waiting'}
  */
 export function judgeMovement(action, moved) {
@@ -104,7 +125,7 @@ export function judgeMovement(action, moved) {
 
     const other = strongestOther(action, moved);
 
-    return other.value >= thresholdOf(other.name) * PERIOCULAR_CONFIG.liveness.wrongMovementFactor ? 'wrong' : 'waiting';
+    return other.value >= wrongLimit(action, other.name) ? 'wrong' : 'waiting';
 }
 
 /** Solves the square system m x = v (Gaussian elimination with partial pivoting). */

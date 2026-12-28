@@ -50,7 +50,7 @@ class TotpLoginTest extends TestCase
         $code = $this->currentCode();
 
         $this->actingAs($user)
-            ->withSession(['totp_setup_secret' => self::SECRET])
+            ->withSession(['auth.password_confirmed_at' => time(), 'totp_setup_secret' => self::SECRET])
             ->post(route('account.totp.enable'), ['code' => $code])
             ->assertRedirect(route('account.security'));
 
@@ -90,6 +90,37 @@ class TotpLoginTest extends TestCase
 
         $response->assertSessionHasErrors(['code' => 'Terlalu banyak percobaan. Coba lagi dalam 60 detik.']);
         $this->assertGuest();
+    }
+
+    public function test_wrong_codes_lock_the_account_even_after_waiting_and_entering_the_password_again(): void
+    {
+        $user = $this->userWithTotp();
+        $this->passPasswordStep($user);
+
+        foreach (range(1, 5) as $attempt) {
+            $this->post(route('login.totp.verify'), ['code' => '000000'])->assertSessionHasErrors('code');
+        }
+
+        $this->travel(2)->minutes();
+        $this->flushSession();
+        $this->passPasswordStep($user);
+        $this->post(route('login.totp.verify'), ['code' => $this->currentCode()])
+            ->assertSessionHasErrors(['code' => 'Terlalu banyak percobaan salah. Akun dikunci sementara, coba lagi dalam 13 menit.']);
+        $this->assertGuest();
+
+        $this->travel(14)->minutes();
+        $this->post(route('login.totp.verify'), ['code' => $this->currentCode()])->assertRedirect(route('dashboard'));
+    }
+
+    public function test_totp_is_only_turned_off_with_a_recent_password(): void
+    {
+        $user = $this->userWithTotp();
+
+        $this->actingAs($user)->delete(route('account.totp.disable'))->assertRedirect(route('password.confirm'));
+        $this->assertTrue($user->fresh()->totp_enabled);
+
+        $this->withSession(['auth.password_confirmed_at' => time()])->delete(route('account.totp.disable'))->assertRedirect(route('account.security'));
+        $this->assertFalse($user->fresh()->totp_enabled);
     }
 
     private function userWithTotp(): User

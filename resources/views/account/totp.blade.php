@@ -1,6 +1,6 @@
 <x-layout title="Aktifkan TOTP">
     <div class="mx-auto max-w-sm rounded-lg border bg-white p-6 shadow-sm text-center">
-        <h1 class="mb-1 text-lg font-semibold text-red-700">Aktifkan TOTP</h1>
+        <h1 class="mb-1 text-lg font-semibold text-brand-700">Aktifkan TOTP</h1>
         <p class="mb-4 text-sm text-gray-600">
             1. Buka aplikasi <strong>Google Authenticator</strong> di HP kamu.<br>
             2. Tekan tombol <strong>+</strong> &rarr; <strong>Pindai kode QR</strong> di bawah ini, lalu masukkan kode 6 digit yang muncul.
@@ -25,8 +25,8 @@
             @csrf
             <input type="text" name="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autofocus required
                 placeholder="123456"
-                class="w-full rounded border border-gray-300 text-center text-2xl tracking-[0.5em] focus:border-red-500 focus:ring-red-500">
-            <button class="w-full rounded bg-red-700 py-2 font-medium text-white hover:bg-red-800">Konfirmasi &amp; Aktifkan</button>
+                class="w-full rounded border border-gray-300 text-center text-2xl tracking-[0.5em] focus:border-brand-500 focus:ring-brand-500">
+            <button class="w-full rounded bg-brand-700 py-2 font-medium text-white hover:bg-brand-800">Konfirmasi &amp; Aktifkan</button>
         </form>
 
         <a href="{{ route('account.security') }}" class="mt-4 block text-sm text-gray-400 hover:underline">Batal</a>

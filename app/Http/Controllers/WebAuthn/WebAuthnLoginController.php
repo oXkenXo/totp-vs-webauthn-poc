@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\WebAuthn;
 
 use App\Models\AuthLog;
+use App\Models\User;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Session;
@@ -18,9 +19,15 @@ class WebAuthnLoginController
      */
     public function options(AssertionRequest $request): Responsable
     {
+        $credentials = $request->validate(['email' => 'sometimes|email|string']);
+
+        if (isset($credentials['email'])) {
+            $credentials['email'] = User::findByEmail($credentials['email'])?->email ?? $credentials['email'];
+        }
+
         return $request
             ->secureLogin()
-            ->toVerify($request->validate(['email' => 'sometimes|email|string']));
+            ->toVerify($credentials);
     }
 
     /**

@@ -1,6 +1,6 @@
 // JSON calls to the Laravel endpoints: challenges, helper data, public keys and signatures, plus the
-// account password on a device that is not trusted yet. Never images, feature vectors, the PIN or the
-// private key.
+// account password on a device that is not trusted yet. At enrollment also the eyes' projections, which
+// the server compares with other accounts and discards. Never images, the PIN or the private key.
 
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]').content;
 
@@ -30,6 +30,13 @@ export async function postJson(url, body = {}) {
     if (!response.ok) {
         const firstError = data.errors ? Object.values(data.errors)[0]?.[0] : null;
         const error = new Error(firstError ?? data.message ?? `Permintaan gagal (${response.status}).`);
+
+        // The password.confirm middleware: too long since the password was last entered.
+        if (response.status === 423) {
+            error.message = 'Password perlu dikonfirmasi lagi. Muat ulang halaman ini.';
+        }
+
+        error.duplicateFace = data.duplicate_face === true;
         error.passwordRequired = data.password_required === true;
         throw error;
     }

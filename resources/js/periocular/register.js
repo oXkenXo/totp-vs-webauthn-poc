@@ -3,11 +3,11 @@
 
 import { PERIOCULAR_CONFIG } from './config.js';
 import { EyeCamera, PeriocularError, captureEyeCrops, countdown, playChime, runLivenessChallenge, waitForFace } from './camera.js';
-import { forgetExpiredSecrets, rememberSecret } from './device-secret.js';
 import { loadFeatureExtractor } from './features.js';
-import { enroll } from './fuzzy-extractor.js';
+import { enroll, packProjections } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
 import { postJson, reportFailure } from './api.js';
+import { pinProblem } from './pin.js';
 
 const root = document.getElementById('periocular-register');
 const form = document.getElementById('periocular-form');
@@ -27,14 +27,15 @@ const setStatus = (text, tone = 'active') => {
 
 // Start the download while the user fills in the form; a failure is reported when it is needed.
 loadFeatureExtractor().catch(() => {});
-forgetExpiredSecrets().catch(() => {});
 
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const pin = form.pin.value;
 
-    if (!/^\d{6,12}$/.test(pin)) {
-        return setStatus('PIN harus 6–12 digit angka.');
+    const problem = pinProblem(pin);
+
+    if (problem) {
+        return setStatus(problem, 'error');
     }
 
     if (pin !== form.pin_confirmation.value) {
@@ -47,6 +48,8 @@ form.addEventListener('submit', async (event) => {
 
     try {
         setStatus(form.glasses.checked ? 'Pakai kacamata kamu dulu. Menyalakan kamera...' : 'Menyalakan kamera dan memuat model...');
+        // Fails now, not after the whole scan, when the password has to be confirmed again.
+        await postJson(root.dataset.optionsUrl);
         const extractor = await loadFeatureExtractor();
         await camera.start();
 
@@ -117,36 +120,21 @@ form.addEventListener('submit', async (event) => {
         const { challenge } = await postJson(root.dataset.optionsUrl);
         const signature = signMessage(buildMessage('register', challenge), keys.privateKey);
 
+        setStatus('Memeriksa apakah muka ini sudah terdaftar di akun lain...');
         await postJson(root.dataset.storeUrl, {
             public_key: keys.publicKeyHex,
             signature,
             model_version: extractor.version,
             helper_data: enrollment.helper,
+            projections: enrollConditions.map(({ features }) => packProjections(features)),
             trust_device: form.remember.checked,
         });
 
-        // Optional, so a browser that cannot store it must not undo the enrollment.
-        const remembered =
-            form.remember.checked &&
-            (await rememberSecret(enrollment.helper.salt, secret).then(
-                () => true,
-                (error) => {
-                    console.warn('Periocular: could not keep the enrollment secret on this device.', error);
-
-                    return false;
-                },
-            ));
-
         playChime('success');
-        setStatus(
-            remembered
-                ? 'Berhasil terdaftar! Supaya login lebih stabil, tambah rekaman di hari atau cahaya lain dari perangkat ini.'
-                : 'Berhasil! Biometrik periokular terdaftar; kunci privat sudah dihapus.',
-            'ok',
-        );
+        setStatus('Mata terekam! Tunjukkan kode di halaman berikutnya ke admin.', 'ok');
         form.pin.value = '';
         form.pin_confirmation.value = '';
-        setTimeout(() => (window.location.href = root.dataset.doneUrl), remembered ? 3500 : 1500);
+        setTimeout(() => (window.location.href = root.dataset.doneUrl), 1500);
     } catch (error) {
         console.error(error);
 
@@ -154,7 +142,7 @@ form.addEventListener('submit', async (event) => {
             reportFailure(root.dataset.failureUrl, error);
         }
 
-        setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');
+        setStatus(error instanceof PeriocularError || error.duplicateFace ? error.message : `Gagal: ${error.message}`, 'error');
         button.disabled = false;
     } finally {
         camera.stop();

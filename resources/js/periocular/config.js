@@ -60,16 +60,21 @@ export const PERIOCULAR_CONFIG = {
     liveness: {
         steps: 2, // RESEARCH: 1 left/right turn (for 3D flatness check) + 1 random action for faster UX
         stepTimeoutMs: 8000, // each movement must happen within this time after it is asked for
+        hintAfterMs: 3500, // then tell the user how to make the movement easier to see
         centerTimeoutMs: 8000, // time to face the camera again between movements
         turnThreshold: 0.12, // RESEARCH: nose shift counted as a left/right turn (~12 degrees)
         pitchThreshold: 0.085, // RESEARCH: nose shift counted as looking up/down
         centerThreshold: 0.1, // back within this of the frontal position counts as facing the camera
-        wrongMovementFactor: 1.8, // a different movement this much past its threshold fails the step
+        wrongMovementFactor: 1.8, // the opposite movement this much past its threshold fails the step
+        // RESEARCH: same for a movement along the other axis. Higher, because a phone held below the face
+        // sees a turn partly as looking down: 2.3 and 3.1 times the threshold in the first phone logins.
+        crossMovementFactor: 4,
         // RESEARCH: below this flatness residual (eye-corner spans) the "head" moved like a flat
         // picture. Synthetic test: flat picture ~0.005, real head turned 15 degrees ~0.07.
         minFlatnessResidual: 0.012,
-        closedThreshold: 0.45, // MediaPipe eyeBlink blendshape score counted as "eyes closed"
-        openThreshold: 0.2, // score counted as "eyes open again" when counting blinks
+        // RESEARCH: MediaPipe eyeBlink scores, relative to the user's own score with open eyes: looking
+        // down at a phone already raises it. Closed must be at least `minClosed`.
+        blink: { closedRise: 0.25, minClosed: 0.3, openRise: 0.1, minOpen: 0.2 },
     },
 
     // Descriptors of the eye region (see features.js). The first four must stay identical to GRID_*,
@@ -93,10 +98,6 @@ export const PERIOCULAR_CONFIG = {
         url: '/models/periocular_transform.bin',
         sha256: '13664dd7b296b2fff9e4935c49a9e96c0953353cd46b36cf90eb220cb5bc251e',
     },
-
-    // How long the device that enrolled may keep the encrypted secret, so more recordings can be added
-    // on other days (see device-secret.js). Only when the user agrees.
-    enrollmentWindowDays: 14,
 
     fuzzyExtractor: {
         scheme: 'simhash-hadamard-rs-v3', // the code itself is fixed in error-correction.js

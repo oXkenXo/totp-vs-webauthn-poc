@@ -29,11 +29,11 @@ class PeriocularLoginController extends Controller
 {
     public const SCENARIOS = ['genuine', 'impostor', 'spoof'];
 
-    public function show(Request $request, PeriocularDevice $devices): View
+    public function show(): View
     {
         Session::put('auth_flow_started_at', microtime(true));
 
-        return view('periocular.login', ['askPassword' => ! $devices->browserHasAny($request)]);
+        return view('periocular.login');
     }
 
     public function options(Request $request, PeriocularChallenge $challenges, PeriocularDevice $devices, LoginLockout $lockout): JsonResponse
@@ -44,13 +44,13 @@ class PeriocularLoginController extends Controller
         ]);
 
         $email = $validated['email'];
-        $user = User::where('email', $email)->first();
+        $user = User::findByEmail($email);
 
         if ($devices->trustedId($request, $user) === null) {
             // The same answer whether or not the account exists or has biometrics.
             if (empty($validated['password'])) {
                 return response()->json([
-                    'message' => 'Perangkat ini belum dipercaya untuk akun itu. Isi password juga.',
+                    'message' => 'Perangkat ini belum dikenal. Isi password akun, lalu tekan Masuk lagi.',
                     'password_required' => true,
                 ], 422);
             }
@@ -59,7 +59,7 @@ class PeriocularLoginController extends Controller
                 return response()->json(['message' => $lockout->message($request, LoginLockout::PASSWORD, $email, $user)], 429);
             }
 
-            if (! Auth::validate(['email' => $email, 'password' => $validated['password']])) {
+            if (! User::passwordMatches($user, $validated['password'])) {
                 AuthLog::record($request, 'periocular', 'failed', $user, null, 'bad_password');
 
                 return response()->json(['message' => 'Email atau password salah.', 'password_required' => true], 422);
@@ -77,6 +77,10 @@ class PeriocularLoginController extends Controller
 
         if ($credential === null) {
             return response()->json(['message' => 'Akun ini belum mendaftarkan biometrik periokular.'], 422);
+        }
+
+        if (! $credential->isApproved()) {
+            return response()->json(['message' => 'Pendaftaran matamu masih menunggu persetujuan admin. Masuk dengan password dulu.'], 422);
         }
 
         Session::put('auth_flow_started_at', microtime(true));
@@ -108,6 +112,11 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => 'Challenge kedaluwarsa. Ulangi login.'], 422);
         }
 
+        // The eyes may have been enrolled again since the challenge was issued.
+        if (! $credential->isApproved()) {
+            return response()->json(['message' => 'Pendaftaran matamu masih menunggu persetujuan admin. Masuk dengan password dulu.'], 422);
+        }
+
         $scenario = $validated['scenario'] ?? null;
         $bitErrors = isset($validated['bit_errors']) ? (int) $validated['bit_errors'] : null;
         $codeLength = isset($validated['code_length']) ? (int) $validated['code_length'] : null;
@@ -135,6 +144,7 @@ class PeriocularLoginController extends Controller
         $lockout->clear($request, LoginLockout::SIGNATURE, $user->email, $user);
         Auth::login($user);
         $request->session()->regenerate();
+        $devices->markProven($request);
         $credential->forceFill(['last_used_at' => now()])->save();
 
         // Which enrolled condition matched, as reported by the browser (it cannot be verified here),

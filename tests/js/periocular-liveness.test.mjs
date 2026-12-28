@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    ACTIONS, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, strongestOther,
+    ACTIONS, blinkThresholds, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, strongestOther,
 } from '../../resources/js/periocular/liveness.js';
 
 let seed = 11;
@@ -77,6 +77,26 @@ test('turning to the left moves the nose to the camera right and counts as left'
     assert.equal(judgeMovement('right', far), 'wrong', 'a clear turn the other way fails the step');
     assert.equal(strongestOther('right', far).name, 'left', 'the log names the movement that was seen instead');
     assert.equal(judgeMovement('up', { left: 0.02, right: -0.02, up: 0.03, down: -0.03 }), 'waiting');
+});
+
+test('a turn seen from a phone below the face is not mistaken for looking down', () => {
+    // Values logged as wrong_movement by the first phone testers.
+    for (const down of [0.196, 0.259]) {
+        assert.equal(judgeMovement('left', { left: 0.05, right: -0.05, up: -down, down }), 'waiting');
+        assert.equal(judgeMovement('left', { left: 0.13, right: -0.13, up: -down, down }), 'done');
+    }
+
+    assert.equal(judgeMovement('left', { left: 0.05, right: -0.05, up: -0.4, down: 0.4 }), 'wrong', 'a large other movement still fails');
+    assert.equal(judgeMovement('up', { left: 0, right: 0, up: -0.16, down: 0.16 }), 'wrong', 'so does the opposite one');
+});
+
+test('blink limits follow the score of the open eyes', () => {
+    assert.ok(0.348 > blinkThresholds(0.05).closed, 'a blink that was logged as missed now counts');
+
+    for (const open of [0, 0.05, 0.2, 0.35]) {
+        const limits = blinkThresholds(open);
+        assert.ok(open < limits.open && limits.open < limits.closed, `open eyes at ${open} never count as closed`);
+    }
 });
 
 test('a real head turning gives a clearly larger flatness residual than a tilted photo', () => {

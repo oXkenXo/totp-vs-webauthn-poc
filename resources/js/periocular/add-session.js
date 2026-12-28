@@ -1,12 +1,11 @@
 // "Tambah rekaman" page, for a user who is already logged in: records the eyes once more, in other
-// light or on another day, as an extra template that locks the same secret. The secret comes from the
-// eyes themselves when they match, otherwise from this device (see device-secret.js).
+// light or on another day, as an extra template that locks the same secret. The secret only ever comes
+// from the eyes, so they must still match the account.
 
 import { PERIOCULAR_CONFIG } from './config.js';
 import { EyeCamera, PeriocularError, captureEyeCrops, countdown, playChime, runLivenessChallenge, waitForFace } from './camera.js';
-import { forgetExpiredSecrets, forgetSecret, recallSecret } from './device-secret.js';
 import { loadFeatureExtractor } from './features.js';
-import { opensHelper, reproduce } from './fuzzy-extractor.js';
+import { reproduce } from './fuzzy-extractor.js';
 import { deriveKeyPair, wipe } from './keys.js';
 import { postJson } from './api.js';
 import { saveTemplate } from './save-template.js';
@@ -27,27 +26,20 @@ const setStatus = (text, tone = 'active') => {
     statusEl.className = `mb-3 rounded-lg border px-4 py-3 text-center text-base font-semibold transition-colors sm:text-lg ${STATUS_TONES[tone] ?? STATUS_TONES.info}`;
 };
 
-async function unlockSecret(features, helper) {
+function unlockSecret(features, helper) {
     const { secret } = reproduce(features, helper);
 
     if (secret) {
         return secret;
     }
 
-    const stored = await recallSecret(helper.salt).catch(() => null);
-
-    if (stored && opensHelper(stored, helper)) {
-        return stored;
-    }
-
     throw new PeriocularError(
         'not_recognized',
-        'Mata belum cocok dengan rekaman lama, dan perangkat ini tidak menyimpan kunci pendaftaran. Coba di tempat yang mirip saat mendaftar, atau daftar ulang.',
+        'Mata belum cocok dengan rekaman lama. Coba di tempat yang mirip saat mendaftar, atau daftar ulang.',
     );
 }
 
 loadFeatureExtractor().catch(() => {});
-forgetExpiredSecrets().catch(() => {});
 
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -103,7 +95,7 @@ form.addEventListener('submit', async (event) => {
         }
 
         const helper = enrolled.helper_data;
-        secret = await unlockSecret(features, helper);
+        secret = unlockSecret(features, helper);
         keys = deriveKeyPair(secret, pin, helper.salt);
 
         // A fresh challenge: the first one may have expired while the camera was recording.
@@ -117,10 +109,6 @@ form.addEventListener('submit', async (event) => {
             features,
         });
 
-        if (saved.remaining === 0) {
-            await forgetSecret(helper.salt).catch(() => {});
-        }
-
         playChime('success');
         setStatus(
             saved.remaining > 0
@@ -132,7 +120,7 @@ form.addEventListener('submit', async (event) => {
         setTimeout(() => (window.location.href = root.dataset.doneUrl), 2500);
     } catch (error) {
         console.error(error);
-        setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');
+        setStatus(error instanceof PeriocularError || error.duplicateFace ? error.message : `Gagal: ${error.message}`, 'error');
         button.disabled = false;
     } finally {
         camera.stop();

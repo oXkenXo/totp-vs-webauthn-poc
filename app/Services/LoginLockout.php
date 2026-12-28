@@ -8,8 +8,9 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 /**
- * Locks an account after repeated wrong guesses, across all IP addresses. Passwords and periocular
- * signatures (a wrong PIN) are counted apart, so knowing the password does not reset the PIN count.
+ * Locks an account after repeated wrong guesses, across all IP addresses. Passwords,
+ * periocular signatures (a wrong PIN) and TOTP codes are counted apart, so knowing the password does
+ * not reset the other counts.
  *
  * Someone who only knows the email can trigger the lock, so a trusted device has its own count: the
  * owner can still log in from there while guesses from elsewhere are blocked.
@@ -20,7 +21,9 @@ class LoginLockout
 
     public const SIGNATURE = 'signature';
 
-    public const MAX_FAILURES = ['password' => 10, 'signature' => 5];
+    public const TOTP = 'totp';
+
+    public const MAX_FAILURES = ['password' => 10, 'signature' => 5, 'totp' => 5];
 
     private const LOCK_SECONDS = 900;
 

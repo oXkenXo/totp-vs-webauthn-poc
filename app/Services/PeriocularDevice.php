@@ -12,11 +12,17 @@ use Symfony\Component\HttpFoundation\Cookie as HttpCookie;
  * Trusted devices for periocular login. Helper data lets anyone test guessed eyes offline, so it is
  * only released after the password, or to a browser that already proved the periocular key or enrolled
  * it. Such a browser holds a cookie, encrypted and authenticated by Laravel, tied to one account and
- * one enrollment: enrolling again or deleting the biometrics ends the trust on every device.
+ * one enrollment: enrolling again, deleting the biometrics or signing out the other devices ends the
+ * trust everywhere else.
  */
 class PeriocularDevice
 {
     public const TRUST_DAYS = 90;
+
+    /** How long a session may fetch helper data after the password or the eyes were checked. */
+    private const PROVEN_SECONDS = 900;
+
+    private const PROVEN_AT = 'periocular_proven_at';
 
     private const PREFIX = 'periocular_device_';
 
@@ -27,6 +33,7 @@ class PeriocularDevice
             'id' => Str::random(32),
             'user_id' => $user->id,
             'salt' => $user->periocularCredential->helper_data['salt'],
+            'version' => $user->periocularCredential->device_version,
             'expires_at' => now()->addDays(self::TRUST_DAYS)->getTimestamp(),
         ]), self::TRUST_DAYS * 24 * 60);
     }
@@ -36,12 +43,13 @@ class PeriocularDevice
     {
         $value = $user ? $request->cookie($this->name($user)) : null;
         $device = is_string($value) ? json_decode($value, true) : null;
-        $salt = $user?->periocularCredential?->helper_data['salt'] ?? null;
+        $credential = $user?->periocularCredential;
 
         if (! is_array($device)
-            || $salt === null
+            || $credential === null
             || ($device['user_id'] ?? null) !== $user->id
-            || ($device['salt'] ?? null) !== $salt
+            || ($device['salt'] ?? null) !== $credential->helper_data['salt']
+            || ($device['version'] ?? 0) !== $credential->device_version
             || ($device['expires_at'] ?? 0) < now()->getTimestamp()) {
             return null;
         }
@@ -49,10 +57,24 @@ class PeriocularDevice
         return $device['id'] ?? null;
     }
 
-    /** Whether this browser is trusted for some account, to decide if the password field starts hidden. */
-    public function browserHasAny(Request $request): bool
+    /** Remembers in this session that a periocular login just succeeded. */
+    public function markProven(Request $request): void
     {
-        return array_filter(array_keys($request->cookies->all()), fn (string|int $name): bool => str_starts_with((string) $name, self::PREFIX)) !== [];
+        $request->session()->put(self::PROVEN_AT, now()->getTimestamp());
+    }
+
+    /**
+     * Whether a logged-in session may have its helper data: a trusted device, or the password or the eyes
+     * checked a moment ago. Being logged in is not enough, since anyone can use a session left open.
+     */
+    public function mayFetchHelperData(Request $request): bool
+    {
+        $provenAt = max(
+            (int) $request->session()->get(self::PROVEN_AT, 0),
+            (int) $request->session()->get('auth.password_confirmed_at', 0),
+        );
+
+        return now()->getTimestamp() - $provenAt <= self::PROVEN_SECONDS || $this->trustedId($request, $request->user()) !== null;
     }
 
     private function name(User $user): string

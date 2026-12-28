@@ -4,14 +4,18 @@ namespace App\Http\Controllers\Periocular;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
+use App\Models\PeriocularCredential;
 use App\Services\EcdsaVerifier;
 use App\Services\PeriocularChallenge;
 use App\Services\PeriocularDevice;
 use App\Services\PeriocularFailure;
+use App\Services\PeriocularMatcher;
 use App\Services\PeriocularTemplates;
+use App\Services\UserSessions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -19,13 +23,17 @@ use Illuminate\View\View;
  * Enrolls a periocular credential for a user who is already logged in.
  *
  * The camera, feature extraction, fuzzy extractor and key derivation all run in the
- * browser; this controller only receives the resulting public key and helper data, plus
- * a signature proving the browser really holds the matching private key. The helper data
+ * browser; this controller receives the resulting public key and helper data, plus a
+ * signature proving the browser really holds the matching private key, and the eyes'
+ * projections, used once to refuse a face that already has another account. The helper data
  * holds one template per enrolled condition (e.g. with and without glasses), all locking
  * the same secret, so any of them leads to the same key.
  */
 class PeriocularRegisterController extends Controller
 {
+    /** Held while comparing with and storing enrollments. */
+    public const LOCK = 'periocular-enrollment';
+
     public function show(Request $request): View
     {
         return view('periocular.register', [
@@ -40,7 +48,7 @@ class PeriocularRegisterController extends Controller
         ]);
     }
 
-    public function store(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices): JsonResponse
+    public function store(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices, PeriocularMatcher $matcher, UserSessions $sessions): JsonResponse
     {
         $validated = $request->validate([
             'public_key' => ['required', 'string', 'regex:/^04[0-9a-f]{128}$/'],
@@ -54,6 +62,8 @@ class PeriocularRegisterController extends Controller
             // "adapt-*" and "session-*" labels are reserved for templates added later.
             'helper_data.templates.*.label' => ['required', 'string', 'max:32', 'regex:/^[a-z0-9-]+$/', 'not_regex:/^(adapt|session)-/', 'distinct'],
             ...PeriocularTemplates::rules('helper_data.templates.*'),
+            'projections' => ['required', 'list', 'max:'.PeriocularTemplates::MAX_ENROLLED],
+            'projections.*' => PeriocularMatcher::rule(),
         ]);
 
         $helper = $validated['helper_data'];
@@ -82,13 +92,34 @@ class PeriocularRegisterController extends Controller
             return response()->json(['message' => 'Tanda tangan tidak valid.'], 422);
         }
 
-        $user->periocularCredential()->updateOrCreate([], [
-            'public_key' => $validated['public_key'],
-            'helper_data' => $validated['helper_data'],
-            'model_version' => $validated['model_version'],
-            'last_used_at' => null,
-        ]);
+        if (! $matcher->belongTogether($validated['projections'], $helper)) {
+            return response()->json(['message' => 'Data pemindaian tidak konsisten. Ulangi pendaftaran.'], 422);
+        }
 
+        // One at a time, so the same face cannot be enrolled for two accounts at the same moment.
+        $refused = Cache::lock(self::LOCK, 60)->block(30, function () use ($request, $matcher, $validated, $user): ?JsonResponse {
+            $match = $matcher->findOtherAccount($validated['projections'], $user, $validated['model_version']);
+
+            if ($match !== null) {
+                return self::refuseDuplicate($request, 'periocular-register', $match);
+            }
+
+            $user->periocularCredential()->updateOrCreate([], [
+                'public_key' => $validated['public_key'],
+                'helper_data' => $validated['helper_data'],
+                'model_version' => $validated['model_version'],
+                'last_used_at' => null,
+                ...PeriocularCredential::awaitingApproval(),
+            ]);
+
+            return null;
+        });
+
+        if ($refused !== null) {
+            return $refused;
+        }
+
+        $sessions->endOthers($user, $request->session()->getId());
         $labels = implode('+', array_column($helper['templates'], 'label'));
         AuthLog::record($request, 'periocular-register', 'success', $user, null, Str::limit('templates:'.$labels, 64, ''));
 
@@ -100,6 +131,15 @@ class PeriocularRegisterController extends Controller
         }
 
         return $response;
+    }
+
+    /** Says the eyes are taken without telling whose they are; only an admin sees the other account. */
+    public static function refuseDuplicate(Request $request, string $method, PeriocularCredential $match): JsonResponse
+    {
+        AuthLog::record($request, $method, 'failed', $request->user(), null, 'duplicate_face')
+            ->update(['matched_user_id' => $match->user_id]);
+
+        return response()->json(['message' => 'Muka ini sudah terdaftar di akun lain. Hubungi admin.', 'duplicate_face' => true], 422);
     }
 
     /** Logs a scan that failed in the browser, before there was anything to store. */

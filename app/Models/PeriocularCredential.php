@@ -8,17 +8,57 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PeriocularCredential extends Model
 {
+    /** How long after the scan an admin can still approve it. */
+    public const APPROVAL_CODE_MINUTES = 15;
+
     protected $fillable = [
         'user_id',
         'public_key',
         'helper_data',
         'model_version',
         'last_used_at',
+        'approval_code',
+        'approval_code_expires_at',
+        'approved_at',
+        'approved_by',
     ];
+
+    /** Raised to end the trust of every device that holds an older one; see PeriocularDevice. */
+    protected $attributes = ['device_version' => 0];
 
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function isApproved(): bool
+    {
+        return $this->approved_at !== null;
+    }
+
+    public function hasActiveApprovalCode(): bool
+    {
+        return $this->approval_code !== null && $this->approval_code_expires_at?->isFuture() === true;
+    }
+
+    /**
+     * Attributes of a new or replaced enrollment: it waits for an admin again.
+     *
+     * @return array<string, mixed>
+     */
+    public static function awaitingApproval(): array
+    {
+        return [
+            'approval_code' => str_pad((string) random_int(0, 999_999), 6, '0', STR_PAD_LEFT),
+            'approval_code_expires_at' => now()->addMinutes(self::APPROVAL_CODE_MINUTES),
+            'approved_at' => null,
+            'approved_by' => null,
+        ];
     }
 
     /** Human-readable conditions, e.g. "pakai & tanpa kacamata, 1 rekaman tambahan, 1 kondisi dipelajari dari login". */
@@ -46,6 +86,9 @@ class PeriocularCredential extends Model
         return [
             'helper_data' => 'array',
             'last_used_at' => 'datetime',
+            'approval_code_expires_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'device_version' => 'integer',
         ];
     }
 }

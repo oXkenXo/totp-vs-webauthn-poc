@@ -1,0 +1,168 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\PeriocularCredential;
+use App\Models\User;
+
+/**
+ * Finds out whether newly enrolled eyes already belong to another account, so one face gets one
+ * account on every device. For this the browser sends the eyes' projections (numbers, no image) once
+ * at enrollment. They are compared in memory and must never be stored or logged: together with
+ * helper data they unlock an account's secret, leaving only the PIN.
+ */
+class PeriocularMatcher
+{
+    /** Must equal fuzzyExtractor in resources/js/periocular/config.js. */
+    private const SCHEME = 'simhash-hadamard-rs-v3';
+
+    private const PROJECTION_COUNT = 8192;
+
+    private const PROJECTION_SEED = 20261119;
+
+    public function __construct(private PeriocularErrorCorrection $code) {}
+
+    /**
+     * Rule for one set of projections: base64 of 8192 little-endian 16-bit integers.
+     *
+     * @return list<string>
+     */
+    public static function rule(): array
+    {
+        return ['required', 'string', 'size:'.(4 * (int) ceil(2 * self::PROJECTION_COUNT / 3)), 'regex:#^[A-Za-z0-9+/]+={0,2}$#'];
+    }
+
+    /**
+     * Whether every template was really made from the projections sent with it, so a changed browser
+     * cannot have other eyes compared than the ones it enrolls.
+     *
+     * @param  list<string>  $projections  One per template, in the same order.
+     * @param  array{salt: string, check: string, templates: list<array<string, mixed>>}  $helper
+     */
+    public function belongTogether(array $projections, array $helper): bool
+    {
+        if (count($projections) !== count($helper['templates'])) {
+            return false;
+        }
+
+        foreach ($helper['templates'] as $i => $template) {
+            if (! $this->opens($this->unpack($projections[$i]), ['templates' => [$template]] + $helper)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether every scan opens the account's current enrollment, so nobody else's eyes are added to it.
+     *
+     * @param  list<string>  $projections
+     * @param  array{salt: string, check: string, templates: list<array<string, mixed>>}  $helper
+     */
+    public function openAccount(array $projections, array $helper): bool
+    {
+        foreach ($projections as $scan) {
+            if (! $this->opens($this->unpack($scan), $helper)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Another user's enrollment that these eyes open, approved or not.
+     *
+     * @param  list<string>  $projections
+     */
+    public function findOtherAccount(array $projections, User $user, string $modelVersion): ?PeriocularCredential
+    {
+        $scans = array_map($this->unpack(...), $projections);
+
+        $others = PeriocularCredential::where('user_id', '!=', $user->id)
+            ->where('model_version', $modelVersion)
+            ->lazyById(50);
+
+        foreach ($others as $credential) {
+            foreach ($scans as $scan) {
+                if ($this->opens($scan, $credential->helper_data)) {
+                    return $credential;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Same decision as reproduce() in fuzzy-extractor.js: each template, then all of them together.
+     *
+     * @param  list<int>  $scan
+     * @param  array{salt: string, check: string, templates: list<array<string, mixed>>}  $helper
+     */
+    private function opens(array $scan, array $helper): bool
+    {
+        $sum = [];
+        $used = 0;
+
+        foreach ($helper['templates'] as $template) {
+            if (($template['scheme'] ?? null) !== self::SCHEME
+                || $template['projectionSeed'] !== self::PROJECTION_SEED
+                || $template['projectionCount'] !== self::PROJECTION_COUNT
+                || count($template['indices']) !== PeriocularErrorCorrection::CODE_LENGTH) {
+                continue;
+            }
+
+            $soft = $this->softBits($scan, $template);
+
+            if ($this->isSecret($this->code->decode($soft), $helper)) {
+                return true;
+            }
+
+            $sum = $used++ === 0 ? $soft : array_map(fn (int $a, int $b): int => $a + $b, $sum, $soft);
+        }
+
+        return $used > 1 && $this->isSecret($this->code->decode($sum), $helper);
+    }
+
+    /**
+     * @param  array{salt: string, check: string}  $helper
+     */
+    private function isSecret(?string $secret, array $helper): bool
+    {
+        return $secret !== null
+            && hash_equals($helper['check'], substr(hash_hmac('sha256', $secret, hex2bin($helper['salt'])), 0, 32));
+    }
+
+    /**
+     * Positive where the commitment XOR the scan's bit is 0.
+     *
+     * @param  list<int>  $scan
+     * @param  array{indices: list<int>, commitment: string}  $template
+     * @return list<int>
+     */
+    private function softBits(array $scan, array $template): array
+    {
+        $commitment = array_values(unpack('C*', hex2bin($template['commitment'])));
+        $soft = [];
+
+        foreach ($template['indices'] as $i => $index) {
+            $value = $scan[$index];
+            $soft[] = ($commitment[$i >> 3] >> ($i & 7)) & 1 ? $value : -$value;
+        }
+
+        return $soft;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function unpack(string $projections): array
+    {
+        return array_map(
+            fn (int $value): int => $value > 32767 ? $value - 65536 : $value,
+            array_values(unpack('v*', base64_decode($projections))),
+        );
+    }
+}

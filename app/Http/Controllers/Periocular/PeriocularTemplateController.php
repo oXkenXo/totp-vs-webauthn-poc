@@ -6,10 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
 use App\Services\EcdsaVerifier;
 use App\Services\PeriocularChallenge;
+use App\Services\PeriocularDevice;
+use App\Services\PeriocularMatcher;
 use App\Services\PeriocularTemplates;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -33,12 +36,16 @@ class PeriocularTemplateController extends Controller
         return view('periocular.add-session', ['remaining' => PeriocularTemplates::remainingSessions($credential->helper_data['templates'])]);
     }
 
-    public function options(Request $request, PeriocularChallenge $challenges): JsonResponse
+    public function options(Request $request, PeriocularChallenge $challenges, PeriocularDevice $devices): JsonResponse
     {
         $credential = $request->user()->periocularCredential;
 
         if ($credential === null) {
             return response()->json(['message' => 'Akun ini belum mendaftarkan biometrik periokular.'], 422);
+        }
+
+        if (! $devices->mayFetchHelperData($request)) {
+            return response()->json(['message' => 'Konfirmasi password dulu.'], 423);
         }
 
         return response()->json([
@@ -48,18 +55,34 @@ class PeriocularTemplateController extends Controller
         ]);
     }
 
-    public function store(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier): JsonResponse
+    public function store(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularMatcher $matcher): JsonResponse
     {
         $validated = $request->validate([
             'signature' => ['required', 'string', 'regex:/^[0-9a-f]{128}$/'],
             'kind' => ['required', Rule::in(array_keys(PeriocularTemplates::PREFIXES))],
             'template' => ['required', 'array'],
             ...PeriocularTemplates::rules('template'),
+            // A recording made on purpose could be of someone else; a learned one just opened this account.
+            'projections' => ['required_if:kind,session', 'list', 'size:1'],
+            'projections.*' => PeriocularMatcher::rule(),
         ]);
 
-        $user = $request->user();
-        $credential = $user->periocularCredential;
         $pending = $challenges->consume($request, PeriocularChallenge::PURPOSE_ADAPT);
+
+        // Shared with enrollment: two templates arriving together must not overwrite each other, and
+        // an enrollment replaced meanwhile must not get a template of the old one.
+        return Cache::lock(PeriocularRegisterController::LOCK, 60)
+            ->block(30, fn (): JsonResponse => $this->add($request, $validated, $pending, $challenges, $verifier, $matcher));
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     * @param  array{challenge: string, user_id: int}|null  $pending
+     */
+    private function add(Request $request, array $validated, ?array $pending, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularMatcher $matcher): JsonResponse
+    {
+        $user = $request->user();
+        $credential = $user->periocularCredential()->first();
 
         if ($credential === null || $pending === null || $pending['user_id'] !== $user->id) {
             return response()->json(['message' => 'Challenge kedaluwarsa.'], 422);
@@ -82,6 +105,25 @@ class PeriocularTemplateController extends Controller
             AuthLog::record($request, 'periocular-adapt', 'failed', $user, null, 'bad_signature');
 
             return response()->json(['message' => 'PIN tidak cocok dengan PIN saat mendaftar.'], 422);
+        }
+
+        if ($validated['kind'] === 'session') {
+            if (! $matcher->belongTogether($validated['projections'], ['templates' => [$template]] + $credential->helper_data)) {
+                return response()->json(['message' => 'Data pemindaian tidak konsisten. Ulangi rekaman.'], 422);
+            }
+
+            // Before openAccount(), so an admin sees whose eyes they were.
+            $match = $matcher->findOtherAccount($validated['projections'], $user, $credential->model_version);
+
+            if ($match !== null) {
+                return PeriocularRegisterController::refuseDuplicate($request, 'periocular-adapt', $match);
+            }
+
+            if (! $matcher->openAccount($validated['projections'], $credential->helper_data)) {
+                AuthLog::record($request, 'periocular-adapt', 'failed', $user, null, 'not_recognized');
+
+                return response()->json(['message' => 'Mata tidak cocok dengan akun ini.'], 422);
+            }
         }
 
         $result = PeriocularTemplates::add($templates, $template, $validated['kind']);

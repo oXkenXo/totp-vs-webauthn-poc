@@ -15,6 +15,10 @@ class SecurityController extends Controller
         return view('account.security', [
             'passkeys' => $user->webAuthnCredentials()->latest()->get(),
             'periocular' => $user->periocularCredential,
+            'periocularRejected' => $user->authLogs()
+                ->where('method', 'periocular-review')
+                ->latest('id')
+                ->first()?->status === 'failed',
             'authLogs' => $user->authLogs()->latest()->limit(15)->get(),
         ]);
     }

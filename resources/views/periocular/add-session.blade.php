@@ -9,7 +9,7 @@
         data-done-url="{{ route('account.security') }}">
         @include('partials.research-warning')
 
-        <h1 class="mb-1 text-lg font-semibold text-red-700">Tambah Rekaman Mata</h1>
+        <h1 class="mb-1 text-lg font-semibold text-brand-700">Tambah Rekaman Mata</h1>
         <p class="mb-4 text-sm text-gray-600">
             Rekam mata lagi di hari, ruangan, atau cahaya yang <strong>berbeda</strong> dari sebelumnya. Makin beragam
             rekamannya, makin jarang login kamu ditolak.
@@ -31,7 +31,7 @@
                         class="mt-1 w-full rounded border border-gray-300">
                 </div>
                 <div class="flex items-end">
-                    <button id="periocular-start" class="w-full rounded bg-red-700 py-2 font-medium text-white hover:bg-red-800 disabled:opacity-50">
+                    <button id="periocular-start" class="w-full rounded bg-brand-700 py-2 font-medium text-white hover:bg-brand-800 disabled:opacity-50">
                         Mulai Merekam
                     </button>
                 </div>

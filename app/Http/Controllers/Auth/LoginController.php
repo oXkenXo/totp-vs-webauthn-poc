@@ -29,7 +29,7 @@ class LoginController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $user = User::where('email', $credentials['email'])->first();
+        $user = User::findByEmail($credentials['email']);
 
         // Shared with the periocular login, which also accepts the password.
         if (! $lockout->begin($request, LoginLockout::PASSWORD, $credentials['email'], $user)) {
@@ -38,7 +38,7 @@ class LoginController extends Controller
                 ->onlyInput('email');
         }
 
-        if (! $user || ! Auth::guard()->getProvider()->validateCredentials($user, $credentials)) {
+        if (! User::passwordMatches($user, $credentials['password'])) {
             AuthLog::record($request, 'password', 'failed', $user);
 
             return back()->withErrors(['email' => 'Email atau password salah.'])->onlyInput('email');
@@ -54,6 +54,7 @@ class LoginController extends Controller
 
         Auth::login($user, $request->boolean('remember'));
         $request->session()->regenerate();
+        $request->session()->passwordConfirmed();
 
         AuthLog::record($request, 'password', 'success', $user, $this->elapsedMs());
 
@@ -69,7 +70,7 @@ class LoginController extends Controller
         return view('auth.login-totp');
     }
 
-    public function verifyTotp(Request $request, TotpService $totp): RedirectResponse
+    public function verifyTotp(Request $request, TotpService $totp, LoginLockout $lockout): RedirectResponse
     {
         $request->validate(['code' => ['required', 'string']]);
 
@@ -80,6 +81,12 @@ class LoginController extends Controller
             return redirect()->route('login');
         }
 
+        if (! $lockout->begin($request, LoginLockout::TOTP, $user->email, $user)) {
+            AuthLog::record($request, 'totp', 'failed', $user, null, 'locked');
+
+            return back()->withErrors(['code' => $lockout->message($request, LoginLockout::TOTP, $user->email, $user)]);
+        }
+
         $timestep = $totp->verifyNewer($user->totp_secret, $request->string('code')->toString(), $user->totp_last_timestep);
 
         if ($timestep === null) {
@@ -88,11 +95,13 @@ class LoginController extends Controller
             return back()->withErrors(['code' => 'Kode TOTP salah, kedaluwarsa, atau sudah pernah dipakai.']);
         }
 
+        $lockout->clear($request, LoginLockout::TOTP, $user->email, $user);
         $user->forceFill(['totp_last_timestep' => $timestep])->save();
 
         Session::forget('totp_pending_user_id');
         Auth::login($user);
         $request->session()->regenerate();
+        $request->session()->passwordConfirmed();
 
         AuthLog::record($request, 'totp', 'success', $user, $this->elapsedMs());
 

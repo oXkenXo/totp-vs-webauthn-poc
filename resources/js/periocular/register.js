@@ -63,8 +63,8 @@ form.addEventListener('submit', async (event) => {
         const extractor = await loadFeatureExtractor();
         await camera.start();
 
-        await waitForFace(camera, setStatus);
-        const { retries, holds } = await runLivenessChallenge(camera, setStatus);
+        await waitForFace(camera, setStatus, { wellLit: true });
+        const { retries, holds } = await runLivenessChallenge(camera, setStatus, { wellLit: true });
 
         // Glasses change the eye region more than lighting does, so someone who sometimes wears them
         // gets a template for each condition; both lock the same key.
@@ -80,7 +80,7 @@ form.addEventListener('submit', async (event) => {
         for (const [c, condition] of conditions.entries()) {
             if (c > 0) {
                 await countdown(`Sekarang ${condition.name.toLowerCase()}: lepas kacamata kamu`, conditionPauseMs, setStatus);
-                await waitForFace(camera, setStatus);
+                await waitForFace(camera, setStatus, { wellLit: true });
             }
 
             // Several stages with a small change in position in between, so the template keeps only
@@ -101,6 +101,7 @@ form.addEventListener('submit', async (event) => {
                         enrollFrames,
                         (n, total) => setStatus(`${prefix}: merekam area mata ${n}/${total}...`),
                         setStatus,
+                        { wellLit: true },
                     )),
                 );
             }

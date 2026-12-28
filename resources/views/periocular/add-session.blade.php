@@ -22,7 +22,7 @@
         @else
             <p class="mb-4 text-sm text-gray-600">Kamu masih bisa menambah {{ $remaining }} rekaman.</p>
 
-            @include('periocular.partials.camera')
+            @include('periocular.partials.camera', ['mustBeWellLit' => true])
 
             <form id="periocular-form" class="mt-4 grid gap-4 sm:grid-cols-3">
                 <div class="sm:col-span-2">

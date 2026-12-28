@@ -73,8 +73,8 @@ form.addEventListener('submit', async (event) => {
         }
 
         await camera.start();
-        await waitForFace(camera, setStatus);
-        const { holds } = await runLivenessChallenge(camera, setStatus);
+        await waitForFace(camera, setStatus, { wellLit: true });
+        const { holds } = await runLivenessChallenge(camera, setStatus, { wellLit: true });
 
         const { enrollStages, enrollFrames, stagePauseMs } = PERIOCULAR_CONFIG.capture;
         const crops = [];
@@ -92,6 +92,7 @@ form.addEventListener('submit', async (event) => {
                     enrollFrames,
                     (n, total) => setStatus(`${prefix}: merekam area mata ${n}/${total}...`),
                     setStatus,
+                    { wellLit: true },
                 )),
             );
         }

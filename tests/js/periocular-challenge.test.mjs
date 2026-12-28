@@ -3,9 +3,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PERIOCULAR_CONFIG } from '../../resources/js/periocular/config.js';
-import { ensureSameFace, runLivenessChallenge } from '../../resources/js/periocular/camera.js';
+import { captureEyeCrops, ensureSameFace, runLivenessChallenge, waitForFace } from '../../resources/js/periocular/camera.js';
 
-const { liveness } = PERIOCULAR_CONFIG;
+const { liveness, capture } = PERIOCULAR_CONFIG;
+Object.assign(capture, { faceWaitMs: 900, enrollFaceWaitMs: 400, maxCaptureMs: 400, frameIntervalMs: 5 });
+PERIOCULAR_CONFIG.warning.intervalMs = 10;
 Object.assign(liveness, { stepTimeoutMs: 700, hintAfterMs: 500, centerTimeoutMs: 900, retryPauseMs: 10 });
 Object.assign(liveness.hold, { minMs: 20, maxMs: 60 });
 
@@ -135,4 +137,44 @@ test('doing the movements and then showing a photo of the owner is refused', asy
     const swapped = [[Float32Array.of(0, 1)], ...holds.slice(1)];
     await assert.rejects(ensureSameFace(extractor, swapped, owner), (error) => error.liveness.cause === 'face_changed');
     await assert.rejects(ensureSameFace(extractor, [[Float32Array.of(0, 0)]], owner), 'nothing to compare is not a match');
+});
+
+/** A face that sits still in the oval, in light that is wrong for the first `darkFrames` frames. */
+function sitting(darkFrames) {
+    let frames = 0;
+
+    return {
+        video: { videoWidth: WIDTH, videoHeight: HEIGHT },
+        showGuide() {},
+        placement: () => ({ eyeSpan: 0.23, offsetX: 0, offsetY: 0, eyeCenterX: 320, eyeCenterY: 200 }),
+        cropPeriocular: () => new Float32Array(96 * 48).fill(0.5),
+        get lightProblem() {
+            return frames <= darkFrames ? 'Cahaya kurang.' : null;
+        },
+        detect: () => ({ faces: 1, landmarks: look(0, 0), blink: 0.05, pose: { yaw: 0, pitch: 0 }, frame: ++frames }),
+        seen: () => frames,
+    };
+}
+
+test('enrolling waits for good light, logging in only gets a warning', async () => {
+    const enrolling = sitting(10);
+    const messages = [];
+    await waitForFace(enrolling, (text) => messages.push(text), { wellLit: true });
+    assert.ok(enrolling.seen() > 10);
+    assert.equal(messages[0], 'Cahaya kurang.');
+
+    const loggingIn = sitting(Infinity);
+    await waitForFace(loggingIn, () => {});
+    assert.equal(loggingIn.seen(), 3);
+
+    await assert.rejects(waitForFace(sitting(Infinity), () => {}, { wellLit: true }), (error) => error.reason === 'poor_capture' && /Cahaya kurang/.test(error.message));
+});
+
+test('no eyes are recorded for enrolling while the light is bad', async () => {
+    const enrolling = sitting(10);
+    assert.equal((await captureEyeCrops(enrolling, 4, () => {}, () => {}, { wellLit: true })).length, 4);
+    assert.ok(enrolling.seen() > 10);
+
+    await assert.rejects(captureEyeCrops(sitting(Infinity), 4, () => {}, () => {}, { wellLit: true }), (error) => error.reason === 'poor_capture');
+    assert.equal((await captureEyeCrops(sitting(Infinity), 4, () => {})).length, 4);
 });

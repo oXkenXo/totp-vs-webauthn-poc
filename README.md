@@ -148,8 +148,10 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   sampai hasilnya, termasuk mengetik dan menunggu email; `duration_ms` untuk login mata hanya pemindaiannya. **Untuk
   membandingkan metode, pakai `total_ms`.** Baris lama tidak punya `total_ms`.
 - **Peringatan saat merekam** (`captureWarning()` di `quality.js`): tulisan kuning di atas video kalau cahaya kurang, silau,
-  datang dari belakang atau satu sisi, wajah terlalu jauh atau dekat, tidak terlihat, atau lebih dari satu. Hanya saran;
-  batas yang menolak gambar ada di `PERIOCULAR_CONFIG.quality`.
+  datang dari belakang atau satu sisi, wajah terlalu jauh atau dekat, tidak terlihat, atau lebih dari satu. Saat login hanya
+  saran; batas yang menolak gambar ada di `PERIOCULAR_CONFIG.quality`. **Saat mendaftar dan menambah rekaman, cahayanya harus
+  bagus dulu**, karena semua login berikutnya dan pencarian muka ganda bergantung pada rekaman itu. Ini diperiksa di
+  browser, jadi tidak menahan orang yang mengubah kode halamannya.
 - Halaman: `/periokular/daftar` (setelah login) dan `/periokular/masuk`. Semua percobaan tercatat di `auth_logs`
   dengan metode `periocular`, termasuk alasan gagal (`not_recognized`, `liveness_failed`, `poor_capture`,
   `bad_signature`, ...). Pendaftaran yang gagal di depan kamera dicatat dengan metode `periocular-register`.

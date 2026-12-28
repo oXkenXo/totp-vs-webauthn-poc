@@ -35,7 +35,7 @@
             </p>
         @endif
 
-        @include('periocular.partials.camera')
+        @include('periocular.partials.camera', ['mustBeWellLit' => true])
 
         <form id="periocular-form" class="mt-4 grid gap-4 sm:grid-cols-3">
             <div>

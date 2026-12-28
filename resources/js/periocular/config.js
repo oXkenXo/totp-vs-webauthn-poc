@@ -36,6 +36,7 @@ export const PERIOCULAR_CONFIG = {
         conditionPauseMs: 8000, // time to take glasses off between the two enrollment conditions
         settleMs: 600, // after the camera starts, so its auto exposure can settle
         faceWaitMs: 20000, // how long to wait for the face to sit in the oval before the blink challenge
+        enrollFaceWaitMs: 60000, // the same when the light must be good first: time to switch on a lamp or move
         frameIntervalMs: 70,
         maxCaptureMs: 20000, // per stage
         maxBlinkScore: 0.3, // frames are only kept while the eyeBlink score is below this (eyes open)
@@ -55,7 +56,8 @@ export const PERIOCULAR_CONFIG = {
         guide: { centerX: 0.5, centerY: 0.5, maxOffset: 0.16, minEyeSpan: 0.08, maxEyeSpan: 0.38 },
     },
 
-    // Shown on top of the camera during the whole scan, before the limits above refuse anything. In LFW photos
+    // Shown on top of the camera during the whole scan, before the limits above refuse anything. Enrolling and
+    // adding a recording wait until the light is within these limits. In LFW photos
     // 99% of the crops are brighter than 0.28 and have an imbalance below 0.30.
     warning: {
         minBrightness: 0.18,

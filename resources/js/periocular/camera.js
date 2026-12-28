@@ -7,7 +7,7 @@ import {
     ACTIONS, blinkThresholds, eyeSpan, flatnessResidual, isVirtualCamera, judgeMovement, movement, noseOffset, pickChallenge,
     similarity, strongestOther, toPixels, withRetries,
 } from './liveness.js';
-import { captureWarning, keepSharpest, lightImbalance, meanBrightness, placementProblem, sharpness, steady } from './quality.js';
+import { captureWarning, keepSharpest, lightImbalance, lightProblem, meanBrightness, placementProblem, sharpness, steady } from './quality.js';
 
 // MediaPipe face mesh indices: outer eye corners (subject's right and left eye), forehead, chin, nose tip.
 const RIGHT_EYE_OUTER = 33;
@@ -144,6 +144,7 @@ export class EyeCamera {
         this.overlay = overlay;
         this.warningBox = warningBox;
         this.warning = null;
+        this.lightProblem = null;
         this.stream = null;
         this.landmarker = null;
         this.lastTimestamp = 0;
@@ -177,8 +178,10 @@ export class EyeCamera {
 
         this.interrupted = false;
         this.warning = null;
+        this.lightProblem = null;
         this.nextCheckAt = 0;
         this.steadyWarning = steady(PERIOCULAR_CONFIG.warning.checks);
+        this.steadyLight = steady(PERIOCULAR_CONFIG.warning.checks);
         window.addEventListener('pagehide', this.onLeave);
         document.addEventListener('visibilitychange', this.onLeave);
 
@@ -253,13 +256,15 @@ export class EyeCamera {
         const geometry = landmarks ? this.geometry(landmarks) : null;
         const crop = geometry ? this.readCrop(geometry) : null;
 
-        this.warning = this.steadyWarning(captureWarning({
+        const seen = {
             faces,
             frame: meanBrightness(grayscale(this.frameContext, width, height)),
             eyes: crop ? meanBrightness(crop) : null,
             imbalance: crop ? lightImbalance(crop, this.cropCanvas.width, this.cropCanvas.height) : null,
             eyeSpan: landmarks ? this.placement(landmarks).eyeSpan : 0,
-        }, PERIOCULAR_CONFIG.warning));
+        };
+        this.warning = this.steadyWarning(captureWarning(seen, PERIOCULAR_CONFIG.warning));
+        this.lightProblem = this.steadyLight(lightProblem(seen, PERIOCULAR_CONFIG.warning));
 
         // Only on a change, because screen readers announce it.
         if (this.warningBox.textContent !== (this.warning ?? '')) {
@@ -435,11 +440,15 @@ export class EyeCamera {
 /**
  * Waits until the face sits in the oval guide for a moment, so the blink challenge does not fail
  * while the user is still getting into position after pressing the button.
+ * @param {{wellLit?: boolean}} options wellLit: also wait for good light, for recordings that every later login
+ *   and the comparison with other accounts depend on
  */
-export async function waitForFace(camera, onStatus) {
-    const { faceWaitMs } = PERIOCULAR_CONFIG.capture;
-    const deadline = performance.now() + faceWaitMs;
-    const steadyFramesNeeded = 3;
+export async function waitForFace(camera, onStatus, { wellLit = false } = {}) {
+    const { faceWaitMs, enrollFaceWaitMs, frameIntervalMs } = PERIOCULAR_CONFIG.capture;
+    const { intervalMs, checks } = PERIOCULAR_CONFIG.warning;
+    const deadline = performance.now() + (wellLit ? enrollFaceWaitMs : faceWaitMs);
+    // Long enough for the light to have been judged since the face came into view.
+    const steadyFramesNeeded = wellLit ? Math.ceil(((checks + 1) * intervalMs) / frameIntervalMs) : 3;
     let steadyFrames = 0;
     let lastMessage = null;
 
@@ -453,7 +462,7 @@ export async function waitForFace(camera, onStatus) {
     while (performance.now() < deadline) {
         const { faces, landmarks } = camera.detect();
         const problem = faces === 1
-            ? placementProblem(camera.placement(landmarks), PERIOCULAR_CONFIG.quality.guide)
+            ? placementProblem(camera.placement(landmarks), PERIOCULAR_CONFIG.quality.guide) ?? (wellLit ? camera.lightProblem : null)
             : faces > 1
               ? 'Pastikan hanya ada satu wajah di depan kamera.'
               : 'Masukkan wajah ke dalam oval.';
@@ -471,11 +480,11 @@ export async function waitForFace(camera, onStatus) {
             }
         }
 
-        await sleep(70);
+        await sleep(frameIntervalMs);
     }
 
     camera.showGuide('idle');
-    throw new PeriocularError('no_face', `${lastMessage ?? 'Wajah tidak terdeteksi.'} Lalu coba lagi.`);
+    throw new PeriocularError(wellLit && camera.lightProblem ? 'poor_capture' : 'no_face', `${lastMessage ?? 'Wajah tidak terdeteksi.'} Lalu coba lagi.`);
 }
 
 /**
@@ -487,7 +496,7 @@ export async function waitForFace(camera, onStatus) {
  * @returns {Promise<{retries: string[], holds: Float32Array[][]}>} retries: why each earlier challenge was missed, for
  *   the log; holds: for ensureSameFace()
  */
-export async function runLivenessChallenge(camera, onStatus) {
+export async function runLivenessChallenge(camera, onStatus, options = {}) {
     const { attempts, retryPauseMs, steps, retrySteps } = PERIOCULAR_CONFIG.liveness;
     const run = (attempt) => runChallenge(camera, onStatus, attempt === 1 ? steps : retrySteps);
     const { retries, result: holds } = await withRetries(run, attempts, async (error, next) => {
@@ -495,7 +504,7 @@ export async function runLivenessChallenge(camera, onStatus) {
         camera.showGuide('bad');
         onStatus(`Gerakan belum terbaca. Hadap lurus ke kamera, gerakannya diganti (percobaan ${next} dari ${attempts}).`);
         await sleep(retryPauseMs);
-        await waitForFace(camera, onStatus);
+        await waitForFace(camera, onStatus, options);
     });
 
     return { retries, holds };
@@ -712,9 +721,10 @@ export async function ensureSameFace(extractor, holds, features) {
  * open, the head faces the camera and holds still, and the light is usable. It gathers more good
  * frames than needed and keeps the sharpest. Rejected frames produce a hint so the user can adjust.
  * @param {(message: string) => void} onHint
+ * @param {{wellLit?: boolean}} options see waitForFace()
  * @returns {Promise<Float32Array[]>}
  */
-export async function captureEyeCrops(camera, count, onProgress, onHint = () => {}) {
+export async function captureEyeCrops(camera, count, onProgress, onHint = () => {}, { wellLit = false } = {}) {
     const { frameIntervalMs, maxCaptureMs, maxBlinkScore, oversample } = PERIOCULAR_CONFIG.capture;
     const quality = PERIOCULAR_CONFIG.quality;
     const { width: cropW, height: cropH } = PERIOCULAR_CONFIG.crop;
@@ -749,6 +759,8 @@ export async function captureEyeCrops(camera, count, onProgress, onHint = () => 
             reject('noFace', faces > 1 ? 'Pastikan hanya ada satu wajah di depan kamera.' : 'Wajah tidak terlihat. Masukkan wajah ke dalam oval.');
         } else if (placeProblem) {
             reject('placement', placeProblem);
+        } else if (wellLit && camera.lightProblem) {
+            reject('light', camera.lightProblem);
         } else if (blink >= maxBlinkScore) {
             reject('eyesClosed', 'Buka mata dan tatap kamera.');
         } else if (Math.abs(pose.yaw) > quality.maxYawDeg) {

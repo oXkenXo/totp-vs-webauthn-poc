@@ -68,7 +68,32 @@ export function meanBrightness(gray) {
 }
 
 /**
- * What the user should improve now, most important first, or null. Only advice: it refuses nothing.
+ * What is wrong with the light on the face, or null.
+ * @param {{frame: number, eyes: ?number, imbalance: ?number}} seen see captureWarning()
+ */
+export function lightProblem({ frame, eyes, imbalance }, limits) {
+    // Too far away to crop the eyes, so nothing was measured.
+    if (eyes === null) {
+        return null;
+    }
+
+    if (frame - eyes > limits.backlight) {
+        return 'Cahaya datang dari belakangmu. Berbalik menghadap lampu atau jendela.';
+    }
+
+    if (eyes < limits.minBrightness) {
+        return 'Cahaya kurang. Nyalakan lampu atau menghadap ke jendela.';
+    }
+
+    if (eyes > limits.maxBrightness) {
+        return 'Terlalu silau. Jauhi lampu yang langsung mengenai wajah.';
+    }
+
+    return imbalance > limits.maxLightImbalance ? 'Cahaya hanya dari satu sisi. Hadapkan wajah ke sumber cahaya.' : null;
+}
+
+/**
+ * What the user should improve now, most important first, or null.
  * @param {{faces: number, frame: number, eyes?: ?number, imbalance?: ?number, eyeSpan?: number}} seen frame and eyes are
  *   mean brightnesses; eyes and imbalance are null when the face is too far away to crop the eyes
  * @param {typeof import('./config.js').PERIOCULAR_CONFIG.warning} limits
@@ -84,20 +109,10 @@ export function captureWarning({ faces, frame, eyes = null, imbalance = null, ey
             : 'Wajah tidak terlihat. Masukkan wajah ke dalam oval.';
     }
 
-    if (eyes !== null && frame - eyes > limits.backlight) {
-        return 'Cahaya datang dari belakangmu. Berbalik menghadap lampu atau jendela.';
-    }
+    const light = lightProblem({ frame, eyes, imbalance }, limits);
 
-    if (eyes !== null && eyes < limits.minBrightness) {
-        return 'Cahaya kurang. Nyalakan lampu atau menghadap ke jendela.';
-    }
-
-    if (eyes !== null && eyes > limits.maxBrightness) {
-        return 'Terlalu silau. Jauhi lampu yang langsung mengenai wajah.';
-    }
-
-    if (imbalance !== null && imbalance > limits.maxLightImbalance) {
-        return 'Cahaya hanya dari satu sisi. Hadapkan wajah ke sumber cahaya.';
+    if (light) {
+        return light;
     }
 
     if (eyeSpan < limits.minEyeSpan) {

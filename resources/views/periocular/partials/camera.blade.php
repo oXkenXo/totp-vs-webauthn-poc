@@ -19,5 +19,8 @@
     Masukkan wajah ke dalam oval: <span class="font-medium text-green-700">hijau</span> = posisi pas &amp; merekam,
     <span class="font-medium text-red-700">merah</span> = ikuti petunjuk di atas kamera.
     Tulisan <span class="font-medium text-amber-800">kuning</span> muncul kalau cahaya atau jarakmu perlu diperbaiki.
+    @if ($mustBeWellLit ?? false)
+        <strong>Perekaman baru mulai setelah cahayanya bagus</strong>, supaya login berikutnya lebih mudah dikenali.
+    @endif
     Gunakan cahaya dari depan wajah dan lepas kacamata gelap.
 </p>

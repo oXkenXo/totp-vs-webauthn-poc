@@ -34,6 +34,7 @@ class PeriocularReviewTest extends TestCase
             $this->actingAs($user)->get('/admin/periokular')->assertForbidden();
             $this->post(route('admin.periocular.approve', $credential), ['code' => '012345'])->assertForbidden();
             $this->delete(route('admin.periocular.destroy', $credential))->assertForbidden();
+            $this->post(route('admin.periocular.test-link.store'))->assertForbidden()->assertSessionMissing('test_link');
             $this->get('/dashboard')->assertDontSee('Persetujuan Mata');
         }
 
@@ -114,6 +115,15 @@ class PeriocularReviewTest extends TestCase
         $this->assertDatabaseEmpty('periocular_credentials');
         $this->assertDatabaseHas('auth_logs', ['user_id' => $credential->user_id, 'method' => 'periocular-review', 'detail' => 'rejected']);
         $this->actingAs($credential->user)->get('/account/security')->assertSee('ditolak atau dicabut admin');
+    }
+
+    public function test_an_admin_can_make_a_test_link_that_opens_a_test_session(): void
+    {
+        $this->actingAs($this->admin)->post(route('admin.periocular.test-link.store'))->assertRedirect(route('admin.periocular.index').'#link-uji');
+        $link = session('test_link');
+
+        $this->get('/admin/periokular')->assertOk()->assertSee($link);
+        $this->get($link)->assertRedirect(route('periocular.login'))->assertCookie('periocular_test_session');
     }
 
     private function pendingCredential(?User $user = null): PeriocularCredential

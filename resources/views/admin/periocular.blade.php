@@ -91,5 +91,21 @@
             @endforelse
             <div class="mt-4">{{ $approved->links() }}</div>
         </div>
+
+        <div id="link-uji" class="rounded-lg border bg-white p-6 shadow-sm">
+            <h2 class="mb-1 font-semibold text-gray-700">Link uji riset</h2>
+            <p class="mb-3 text-sm text-gray-600">
+                Buka link ini di browser penguji. Halaman login mata lalu menanyakan siapa yang di depan kamera, dan jawabannya
+                dicatat untuk paper. Berlaku {{ \App\Services\PeriocularTestSession::HOURS }} jam. Berikan hanya ke penguji yang kamu dampingi.
+            </p>
+            @if (session('test_link'))
+                <input value="{{ session('test_link') }}" readonly onfocus="this.select()" aria-label="Link uji"
+                    class="mb-3 w-full rounded border border-gray-300 bg-gray-50 text-sm text-gray-700">
+            @endif
+            <form method="POST" action="{{ route('admin.periocular.test-link.store') }}">
+                @csrf
+                <button class="rounded bg-brand-700 px-4 py-2 text-sm text-white hover:bg-brand-800">Buat link uji</button>
+            </form>
+        </div>
     </div>
 </x-layout>

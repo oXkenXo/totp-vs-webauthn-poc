@@ -26,7 +26,7 @@
                             @if ($log->detail)
                                 <span class="ml-1 text-xs text-gray-400">{{ $log->detail }}</span>
                             @endif
-                            @if ($log->scenario && $log->scenario !== 'genuine')
+                            @if ($log->scenario)
                                 <span class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">{{ $log->scenario }}</span>
                             @endif
                             @if ($log->ber !== null)

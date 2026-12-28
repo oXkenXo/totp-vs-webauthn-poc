@@ -73,7 +73,8 @@ form.addEventListener('submit', async (event) => {
     const pin = form.pin.value;
     const password = passwordFields.hidden ? '' : form.password.value;
     const trustDevice = !passwordFields.hidden && form.trust_device.checked;
-    const scenario = form.scenario?.value || 'genuine';
+    // Only asked in a test session; the server ignores it anywhere else.
+    const scenario = form.scenario?.value || null;
 
     if (!email || !/^\d{6,12}$/.test(pin)) {
         return setStatus('Isi email dan PIN (6–12 digit).');

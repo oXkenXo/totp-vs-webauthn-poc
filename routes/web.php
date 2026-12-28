@@ -5,6 +5,7 @@ use App\Http\Controllers\Account\PasskeyController;
 use App\Http\Controllers\Account\SecurityController;
 use App\Http\Controllers\Account\TotpController;
 use App\Http\Controllers\Admin\PeriocularReviewController;
+use App\Http\Controllers\Admin\PeriocularTestLinkController;
 use App\Http\Controllers\Auth\ConfirmPasswordController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\RegisterController;
@@ -12,12 +13,16 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Periocular\PeriocularLoginController;
 use App\Http\Controllers\Periocular\PeriocularRegisterController;
 use App\Http\Controllers\Periocular\PeriocularTemplateController;
+use App\Http\Controllers\Periocular\PeriocularTestSessionController;
 use App\Http\Controllers\WebAuthn\WebAuthnLoginController;
 use App\Http\Controllers\WebAuthn\WebAuthnRegisterController;
 use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => redirect()->route('login'));
+
+// Not only for guests: a tester may still be logged in when opening the link.
+Route::get('periokular/uji', [PeriocularTestSessionController::class, 'show'])->name('periocular.test-session');
 
 Route::middleware('guest')->group(function () {
     Route::get('register', [RegisterController::class, 'create'])->name('register');
@@ -72,6 +77,7 @@ Route::middleware('auth')->group(function () {
     // Admins watch the scan and approve it, because the server cannot see whose eyes were enrolled.
     Route::middleware(['can:review-periocular', $confirmPassword])->prefix('admin/periokular')->name('admin.periocular.')->group(function () {
         Route::get('/', [PeriocularReviewController::class, 'index'])->name('index');
+        Route::post('link-uji', [PeriocularTestLinkController::class, 'store'])->name('test-link.store');
         Route::post('{credential}/approve', [PeriocularReviewController::class, 'approve'])->middleware('throttle:10,1')->name('approve');
         Route::delete('{credential}', [PeriocularReviewController::class, 'destroy'])->name('destroy');
     });

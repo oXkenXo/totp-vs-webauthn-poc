@@ -92,8 +92,11 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   lalu menyodorkan foto pemilik ditolak, dan video yang terus bergerak tidak pernah mendapat perintah.
 - **Kamera virtual ditolak** (`virtual_camera`), jalur yang biasa dipakai untuk menyodorkan video atau deepfake. Dikenali
   dari namanya saja, jadi kamera virtual yang diganti namanya tetap lolos.
-- **Uji penyusup dan foto/video**: buka `/periokular/masuk?riset=1` supaya pilihan skenario muncul. Tanpa itu, setiap
-  login dicatat sebagai pemilik asli (`genuine`).
+- **Uji pemilik asli, penyusup, dan foto/video** (`App\Services\PeriocularTestSession`): admin membuat link uji di
+  `/admin/periokular` (berlaku 3 jam). Browser yang membukanya wajib memilih siapa yang di depan kamera sebelum login, dan
+  pilihan itu dicatat di kolom `scenario`. Di luar link uji server mengabaikannya dan `scenario` kosong, karena server
+  tidak tahu siapa yang memindai. **Untuk tabel hasil, pakai hanya baris yang `scenario`-nya terisi.** Jumlah bit salah
+  dihitung browser dan tidak bisa diperiksa server (kecuali panjang kodenya), jadi uji perlu didampingi.
 - **Satu muka, satu akun, di semua perangkat** (`App\Services\PeriocularMatcher`): saat mendaftar atau menambah rekaman
   (juga yang otomatis setelah login di tempat baru), browser mengirim angka ciri mata. Server mencocokkannya dengan semua akun lain di memori, lalu membuangnya.
   Kalau cocok, ditolak (`duplicate_face` di `auth_logs`) dan admin melihat akun yang bentrok. Untuk laporan: pada saat

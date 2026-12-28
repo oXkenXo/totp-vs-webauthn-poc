@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\PeriocularDevice;
 use App\Services\PeriocularMatcher;
 use App\Services\PeriocularTemplates;
+use App\Services\PeriocularTestSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
@@ -508,13 +509,14 @@ class PeriocularAuthTest extends TestCase
     public function test_client_side_failures_are_logged_for_the_research_data(): void
     {
         [$user] = $this->enrolledUser();
+        $this->openTestLink();
         $this->postJson('/periokular/login/options', self::credentials($user));
 
         $this->postJson('/periokular/login', [
             'failure' => 'not_recognized',
             'scenario' => 'impostor',
-            'bit_errors' => 192,
-            'code_length' => 640,
+            'bit_errors' => 16,
+            'code_length' => 64,
         ])->assertUnprocessable();
 
         $this->assertDatabaseHas('auth_logs', [
@@ -523,9 +525,9 @@ class PeriocularAuthTest extends TestCase
             'status' => 'failed',
             'detail' => 'not_recognized',
             'scenario' => 'impostor',
-            'bit_errors' => 192,
-            'code_length' => 640,
-            'ber' => 0.3,
+            'bit_errors' => 16,
+            'code_length' => 64,
+            'ber' => 0.25,
         ]);
         $this->assertNotNull(AuthLog::latest('id')->first()->duration_ms);
     }
@@ -630,8 +632,8 @@ class PeriocularAuthTest extends TestCase
         $this->postJson('/periokular/login', [
             'signature' => $this->sign($key, $this->message('login', $challenge)),
             'template' => 'default',
-            'bit_errors' => 32,
-            'code_length' => 640,
+            'bit_errors' => 8,
+            'code_length' => 64,
         ])->assertOk();
 
         $this->assertDatabaseHas('auth_logs', [
@@ -639,9 +641,9 @@ class PeriocularAuthTest extends TestCase
             'method' => 'periocular',
             'status' => 'success',
             'detail' => 'template:default',
-            'bit_errors' => 32,
-            'code_length' => 640,
-            'ber' => 0.05,
+            'bit_errors' => 8,
+            'code_length' => 64,
+            'ber' => 0.125,
         ]);
 
         $this->post('/logout');
@@ -651,7 +653,7 @@ class PeriocularAuthTest extends TestCase
             'signature' => $this->sign($key, $this->message('login', $challenge2)),
             'template' => 'default',
             'bit_errors' => 999,
-            'code_length' => 640,
+            'code_length' => 64,
         ])->assertOk();
 
         $latest = AuthLog::latest('id')->first();
@@ -737,7 +739,72 @@ class PeriocularAuthTest extends TestCase
     public function test_the_research_scenario_is_only_asked_in_test_sessions(): void
     {
         $this->get('/periokular/masuk')->assertOk()->assertDontSee('id="scenario"', false);
-        $this->get('/periokular/masuk?riset=1')->assertOk()->assertSee('id="scenario"', false);
+        $this->get('/periokular/masuk?riset=1')->assertOk()->assertDontSee('id="scenario"', false);
+
+        $this->openTestLink();
+        $this->get('/periokular/masuk')->assertOk()->assertSee('id="scenario"', false);
+
+        $this->travel(PeriocularTestSession::HOURS)->hours();
+        $this->get('/periokular/masuk')->assertOk()->assertDontSee('id="scenario"', false);
+    }
+
+    public function test_a_browser_cannot_label_its_own_attempts_outside_a_test_session(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+        $this->withCredentials()->withUnencryptedCookie('periocular_test_session', (string) now()->addDay()->getTimestamp());
+        $this->get('/periokular/masuk?riset=1')->assertOk();
+
+        $this->postJson('/periokular/login/options', self::credentials($user))->assertOk();
+        $this->postJson('/periokular/login', ['failure' => 'not_recognized', 'scenario' => 'impostor'])->assertUnprocessable();
+        $this->assertNull(AuthLog::latest('id')->first()->scenario);
+
+        $challenge = $this->postJson('/periokular/login/options', self::credentials($user))->json('challenge');
+        $this->postJson('/periokular/login', [
+            'signature' => $this->sign($key, $this->message('login', $challenge)),
+            'scenario' => 'impostor',
+        ])->assertOk();
+        $this->assertDatabaseHas('auth_logs', ['method' => 'periocular', 'status' => 'success', 'scenario' => null]);
+        $this->assertDatabaseMissing('auth_logs', ['scenario' => 'impostor']);
+    }
+
+    /** Someone else getting in is the result the research must not lose, and testers log out between attempts. */
+    public function test_a_test_session_labels_successful_logins_and_survives_logging_out(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+        $this->openTestLink();
+
+        foreach (['impostor', 'genuine'] as $scenario) {
+            $challenge = $this->postJson('/periokular/login/options', self::credentials($user))->json('challenge');
+            $this->postJson('/periokular/login', [
+                'signature' => $this->sign($key, $this->message('login', $challenge)),
+                'scenario' => $scenario,
+            ])->assertOk();
+
+            $this->assertDatabaseHas('auth_logs', ['method' => 'periocular', 'status' => 'success', 'scenario' => $scenario]);
+            $this->post('/logout');
+        }
+    }
+
+    public function test_a_changed_or_expired_test_link_is_refused(): void
+    {
+        $link = app(PeriocularTestSession::class)->link();
+        $later = preg_replace_callback('/expires=(\d+)/', fn (array $match): string => 'expires='.($match[1] + 3600), $link);
+
+        $this->get('/periokular/uji')->assertForbidden();
+        $this->get($later)->assertForbidden()->assertCookieMissing('periocular_test_session');
+
+        $this->travel(PeriocularTestSession::HOURS * 60 + 1)->minutes();
+        $this->get($link)->assertForbidden()->assertSee('Minta link baru ke admin');
+    }
+
+    public function test_bit_errors_for_a_code_the_account_does_not_have_are_ignored(): void
+    {
+        [$user] = $this->enrolledUser();
+        $this->postJson('/periokular/login/options', self::credentials($user));
+
+        $this->postJson('/periokular/login', ['failure' => 'not_recognized', 'bit_errors' => 16, 'code_length' => 4096])->assertUnprocessable();
+
+        $this->assertDatabaseHas('auth_logs', ['detail' => 'not_recognized', 'bit_errors' => null, 'code_length' => null, 'ber' => null]);
     }
 
     public function test_registration_does_not_preselect_trusting_the_device(): void
@@ -969,6 +1036,16 @@ class PeriocularAuthTest extends TestCase
             ->postJson('/periokular/login/options', ['email' => $user->email, 'password' => 'wrong']);
 
         $this->assertSame(255, strlen(AuthLog::latest('id')->first()->user_agent));
+    }
+
+    /** Turns this browser into a test session, as an admin's link does. */
+    private function openTestLink(): void
+    {
+        $cookie = $this->get(app(PeriocularTestSession::class)->link())
+            ->assertRedirect(route('periocular.login'))
+            ->getCookie('periocular_test_session');
+
+        $this->withCredentials()->withCookie($cookie->getName(), $cookie->getValue());
     }
 
     private function attemptLogin(User $user, array $key): TestResponse

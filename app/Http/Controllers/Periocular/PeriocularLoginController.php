@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Periocular;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
+use App\Models\PeriocularCredential;
 use App\Models\User;
 use App\Services\EcdsaVerifier;
 use App\Services\LoginLockout;
 use App\Services\PeriocularChallenge;
 use App\Services\PeriocularDevice;
 use App\Services\PeriocularFailure;
+use App\Services\PeriocularTestSession;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -29,14 +31,13 @@ class PeriocularLoginController extends Controller
 {
     public const SCENARIOS = ['genuine', 'impostor', 'spoof'];
 
-    public function show(Request $request, PeriocularDevice $devices): View
+    public function show(Request $request, PeriocularDevice $devices, PeriocularTestSession $testSession): View
     {
         Session::put('auth_flow_started_at', microtime(true));
 
         return view('periocular.login', [
             'email' => $devices->rememberedEmail($request),
-            // Only for test sessions: anyone else would have to wonder what to choose.
-            'askScenario' => $request->boolean('riset'),
+            'askScenario' => $testSession->isActive($request),
         ]);
     }
 
@@ -109,7 +110,7 @@ class PeriocularLoginController extends Controller
         ]);
     }
 
-    public function login(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices, LoginLockout $lockout): JsonResponse
+    public function login(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices, LoginLockout $lockout, PeriocularTestSession $testSession): JsonResponse
     {
         $validated = $request->validate([
             'signature' => ['nullable', 'required_without:failure', 'string', 'regex:/^[0-9a-f]{128}$/'],
@@ -135,9 +136,9 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => 'Pendaftaran matamu masih menunggu persetujuan admin. Masuk dengan password dulu.'], 422);
         }
 
-        $scenario = $validated['scenario'] ?? null;
-        $bitErrors = isset($validated['bit_errors']) ? (int) $validated['bit_errors'] : null;
-        $codeLength = isset($validated['code_length']) ? (int) $validated['code_length'] : null;
+        // Outside a test session nobody knows who is in front of the camera, so the attempt gets no label.
+        $scenario = $testSession->isActive($request) ? $validated['scenario'] ?? null : null;
+        [$bitErrors, $codeLength] = $this->bitErrors($validated, $credential);
 
         if (! empty($validated['failure'])) {
             AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), PeriocularFailure::detail($validated), $bitErrors, $codeLength, $scenario);
@@ -191,6 +192,24 @@ class PeriocularLoginController extends Controller
         }
 
         return $response;
+    }
+
+    /**
+     * The wrong bits counted by the browser. The server cannot count them itself, because the eyes are never
+     * sent at login, but it does know how long this account's codes are.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array{0: ?int, 1: ?int}
+     */
+    private function bitErrors(array $validated, PeriocularCredential $credential): array
+    {
+        $codeLength = (int) ($validated['code_length'] ?? 0);
+
+        if (! isset($validated['bit_errors']) || ! in_array($codeLength, array_column($credential->helper_data['templates'], 'codeLength'), true)) {
+            return [null, null];
+        }
+
+        return [(int) $validated['bit_errors'], $codeLength];
     }
 
     private function elapsedMs(): ?int

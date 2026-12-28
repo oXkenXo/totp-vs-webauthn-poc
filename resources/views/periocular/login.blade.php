@@ -49,9 +49,10 @@
             </div>
             @if ($askScenario)
             <div class="sm:col-span-3">
-                <label class="block text-xs font-medium text-gray-500" for="scenario">Skenario uji riset</label>
-                <select id="scenario" name="scenario" class="mt-1 w-full rounded border border-gray-300 text-sm text-gray-700">
-                    <option value="genuine" selected>Pemilik asli (wajah sendiri)</option>
+                <label class="block text-sm font-medium" for="scenario">Mode uji: siapa yang di depan kamera?</label>
+                <select id="scenario" name="scenario" required class="mt-1 w-full rounded border border-gray-300 text-sm text-gray-700">
+                    <option value="" selected>Pilih dulu</option>
+                    <option value="genuine">Pemilik asli (wajah sendiri)</option>
                     <option value="impostor">Uji penyusup (wajah orang lain)</option>
                     <option value="spoof">Uji spoofing (foto/video di layar)</option>
                 </select>

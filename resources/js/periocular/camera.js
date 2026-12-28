@@ -4,8 +4,8 @@
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { PERIOCULAR_CONFIG } from './config.js';
 import {
-    ACTIONS, blinkThresholds, eyeSpan, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, strongestOther,
-    toPixels,
+    ACTIONS, blinkThresholds, eyeSpan, flatnessResidual, isVirtualCamera, judgeMovement, movement, noseOffset, pickChallenge,
+    similarity, strongestOther, toPixels, withRetries,
 } from './liveness.js';
 import { keepSharpest, lightImbalance, placementProblem, sharpness } from './quality.js';
 
@@ -24,6 +24,8 @@ const MIN_EYE_DISTANCE_PX = 44;
 
 let audioCtx = null;
 
+const CHIMES = { step: [1046.5], closed: [1568], success: [880, 1318.5] };
+
 /** Plays a lightweight Face ID–style chime using Web Audio API (no external audio files). */
 export function playChime(type = 'step') {
     try {
@@ -35,9 +37,8 @@ export function playChime(type = 'step') {
         }
 
         const now = audioCtx.currentTime;
-        const notes = type === 'success' ? [880, 1318.5] : [1046.5];
 
-        notes.forEach((freq, i) => {
+        CHIMES[type].forEach((freq, i) => {
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
             osc.type = 'sine';
@@ -88,7 +89,7 @@ const median = (values) => {
 export class PeriocularError extends Error {
     /**
      * @param {string} reason One of the server's PeriocularFailure::REASONS:
-     *   no_face, liveness_failed, not_recognized, camera_error, poor_capture.
+     *   no_face, liveness_failed, not_recognized, camera_error, virtual_camera, poor_capture.
      * @param {?{cause: string, asked?: string, seen?: string, value: number}} liveness Why a
      *   'liveness_failed' happened, logged so the thresholds in config.js can be tuned from real
      *   attempts: cause is one of PeriocularFailure::CAUSES, value the measurement that failed.
@@ -165,6 +166,11 @@ export class EyeCamera {
             });
         } catch (error) {
             throw new PeriocularError('camera_error', 'Izin kamera ditolak atau kamera tidak tersedia.');
+        }
+
+        if (this.stream.getVideoTracks().some((track) => isVirtualCamera(track.label))) {
+            this.stop();
+            throw new PeriocularError('virtual_camera', 'Kamera virtual tidak diizinkan. Pilih kamera asli perangkat ini di pengaturan browser.');
         }
 
         // The page may have been left while the permission prompt was open.
@@ -415,57 +421,62 @@ export async function waitForFace(camera, onStatus) {
  * Random movement challenge (see liveness.js): a few movements in an order chosen now, each within
  * a time limit, facing the camera again in between. Turns are also checked for flatness, so a
  * tilted photo or phone screen fails. A recorded video cannot follow an order it did not know;
- * a live, remotely controlled video or a real-time deepfake still can.
+ * a live, remotely controlled video or a real-time deepfake still can. A missed movement gives a new
+ * challenge instead of ending the scan.
+ * @returns {Promise<{retries: string[], holds: Float32Array[][]}>} retries: why each earlier challenge was missed, for
+ *   the log; holds: for ensureSameFace()
  */
 export async function runLivenessChallenge(camera, onStatus) {
+    const { attempts, retryPauseMs, steps, retrySteps } = PERIOCULAR_CONFIG.liveness;
+    const run = (attempt) => runChallenge(camera, onStatus, attempt === 1 ? steps : retrySteps);
+    const { retries, result: holds } = await withRetries(run, attempts, async (error, next) => {
+        console.info(`Periocular liveness: attempt ${next - 1} missed`, error.liveness);
+        camera.showGuide('bad');
+        onStatus(`Gerakan belum terbaca. Hadap lurus ke kamera, gerakannya diganti (percobaan ${next} dari ${attempts}).`);
+        await sleep(retryPauseMs);
+        await waitForFace(camera, onStatus);
+    });
+
+    return { retries, holds };
+}
+
+/** @returns {Promise<Float32Array[][]>} eye crops from every moment the head had to be still */
+async function runChallenge(camera, onStatus, steps) {
     const config = PERIOCULAR_CONFIG.liveness;
-    const challenge = pickChallenge(config.steps);
+    const challenge = pickChallenge(steps);
     const w = () => camera.video.videoWidth;
     const h = () => camera.video.videoHeight;
-    let faceMissingSince = null;
+    let wrongSince = null;
 
-    /** One frame with exactly one face, or null; throws when the face is gone for too long. */
+    /** One frame with exactly one face, or null; throws when that takes too long, as the face may be swapped. */
     const frame = () => {
         const result = camera.detect();
 
         if (result.faces === 1) {
-            faceMissingSince = null;
+            wrongSince = null;
+
             return result;
         }
 
-        faceMissingSince ??= performance.now();
+        wrongSince ??= performance.now();
 
-        if (performance.now() - faceMissingSince > 1500) {
+        if (performance.now() - wrongSince > (result.faces > 1 ? config.maxExtraFaceMs : config.maxMissingFaceMs)) {
             throw new PeriocularError('no_face', result.faces > 1 ? 'Terdeteksi lebih dari satu wajah.' : 'Wajah hilang dari kamera.');
         }
 
         return null;
     };
 
-    // Frontal reference: median nose position over a few frames.
-    const frontal = [];
-    const frontalBlinks = [];
-    let frontalLandmarks = null;
-
-    while (frontal.length < 6) {
-        const result = frame();
-
-        if (result) {
-            frontal.push(noseOffset(result.landmarks, w(), h()));
-            frontalBlinks.push(result.blink);
-            frontalLandmarks = result.landmarks;
-        }
-
-        await sleep(30);
-    }
-
-    const baseline = { dx: median(frontal.map((o) => o.dx)), dy: median(frontal.map((o) => o.dy)) };
-    const blinkLimits = blinkThresholds(median(frontalBlinks));
+    onStatus('Tatap kamera dan tahan sebentar...');
+    const center = await holdStill(camera, frame, null);
+    const blinkLimits = blinkThresholds(center.blink);
+    const holds = [center.crops];
+    let still = center;
     let flattest = Infinity;
 
     for (const [index, action] of challenge.entries()) {
-        const label = `Gerakan ${index + 1} dari ${challenge.length}: ${ACTIONS[action]}`;
-        onStatus(label);
+        const step = `Gerakan ${index + 1} dari ${challenge.length}`;
+        onStatus(`${step}: ${ACTIONS[action]}`);
         camera.showGuide('idle');
 
         const deadline = performance.now() + config.stepTimeoutMs;
@@ -478,18 +489,23 @@ export async function runLivenessChallenge(camera, onStatus) {
         while (!done && performance.now() < deadline) {
             const result = frame();
 
-            if (!hinted && performance.now() >= hintAt) {
+            if (!hinted && !eyesClosed && performance.now() >= hintAt) {
                 hinted = true;
-                onStatus(`${label} (${action === 'blink' ? 'tahan tertutup lebih lama' : 'gerakkan kepala lebih jauh'})`);
+                onStatus(`${step}: ${ACTIONS[action]} (${action === 'blink' ? 'tahan tertutup lebih lama' : 'gerakkan kepala lebih jauh'})`);
             }
 
             if (result) {
-                const moved = movement(noseOffset(result.landmarks, w(), h()), baseline);
+                // From where the head was just held, so standing a little off centre is not a movement.
+                const moved = movement(noseOffset(result.landmarks, w(), h()), still.offset);
                 furthest = Math.max(furthest, action === 'blink' ? result.blink : moved[action]);
 
                 if (action === 'blink') {
                     if (!eyesClosed && result.blink > blinkLimits.closed) {
                         eyesClosed = true;
+                        // Someone with closed eyes cannot read the screen; phones may be muted.
+                        playChime('closed');
+                        navigator.vibrate?.(80);
+                        onStatus(`${step}: sekarang BUKA mata`);
                     } else if (eyesClosed && result.blink < blinkLimits.open) {
                         done = true;
                     }
@@ -509,7 +525,7 @@ export async function runLivenessChallenge(camera, onStatus) {
 
                         if (action === 'left' || action === 'right') {
                             const residual = flatnessResidual(
-                                toPixels(frontalLandmarks, w(), h()),
+                                toPixels(still.landmarks, w(), h()),
                                 toPixels(result.landmarks, w(), h()),
                                 eyeSpan(result.landmarks, w(), h()),
                             );
@@ -531,10 +547,9 @@ export async function runLivenessChallenge(camera, onStatus) {
 
         camera.showGuide('ok');
         playChime('step');
-
-        if (index < challenge.length - 1 || action !== 'blink') {
-            await returnToCenter(action, frame, baseline, blinkLimits.open, w, h, onStatus);
-        }
+        onStatus('Bagus. Hadap kamera lagi dan tahan.');
+        still = await holdStill(camera, frame, { offset: center.offset, eyesOpenBelow: blinkLimits.open, action });
+        holds.push(still.crops);
     }
 
     if (flattest < config.minFlatnessResidual) {
@@ -543,39 +558,92 @@ export async function runLivenessChallenge(camera, onStatus) {
         });
     }
 
-    onStatus('Verifikasi wajah berhasil! Tatap kamera sebentar...');
+    onStatus('Gerakan sudah sesuai. Tatap kamera sebentar...');
     playChime('step');
+
+    return holds;
 }
 
-/** Waits until the user faces the camera again, so the next movement starts from the front. */
-async function returnToCenter(action, frame, baseline, eyesOpenBelow, w, h, onStatus) {
-    const { centerTimeoutMs, centerThreshold } = PERIOCULAR_CONFIG.liveness;
+/**
+ * Waits until the head is still for a random time, facing the camera as in `center` when given.
+ * @param {?{offset: {dx: number, dy: number}, eyesOpenBelow: number, action: string}} center null for the first time
+ * @returns {Promise<{offset: {dx: number, dy: number}, blink: number, landmarks: Array, crops: Float32Array[]}>}
+ */
+async function holdStill(camera, frame, center) {
+    const { centerTimeoutMs, centerThreshold, hold } = PERIOCULAR_CONFIG.liveness;
     const deadline = performance.now() + centerTimeoutMs;
-    let steady = 0;
+    const holdMs = hold.minMs + Math.random() * (hold.maxMs - hold.minMs);
+    const distance = (a, b) => Math.max(Math.abs(a.dx - b.dx), Math.abs(a.dy - b.dy));
     let closest = Infinity;
-
-    onStatus('Bagus. Kembali menghadap kamera.');
+    let since = 0;
+    let frames = [];
 
     while (performance.now() < deadline) {
         const result = frame();
+        const offset = result && noseOffset(result.landmarks, camera.video.videoWidth, camera.video.videoHeight);
+        const offCenter = result && center ? distance(offset, center.offset) : 0;
 
-        if (result) {
-            const moved = movement(noseOffset(result.landmarks, w(), h()), baseline);
-            const offCenter = Math.max(Math.abs(moved.left), Math.abs(moved.up));
+        if (result && center) {
             closest = Math.min(closest, offCenter);
-            steady = offCenter < centerThreshold && result.blink < eyesOpenBelow ? steady + 1 : 0;
+        }
 
-            if (steady >= 2) {
-                return;
+        if (!result || (center && (offCenter >= centerThreshold || result.blink >= center.eyesOpenBelow))) {
+            frames = [];
+        } else {
+            if (frames.length === 0 || distance(offset, frames[0].offset) > hold.maxShift) {
+                frames = [];
+                since = performance.now();
+            }
+
+            frames.push({ offset, blink: result.blink, landmarks: result.landmarks, crop: camera.cropPeriocular(result.landmarks) });
+            const crops = frames.flatMap(({ crop }) => (crop ? [crop] : []));
+
+            if (performance.now() - since >= holdMs && frames.length >= hold.minFrames && crops.length >= hold.crops) {
+                return {
+                    offset: { dx: median(frames.map((f) => f.offset.dx)), dy: median(frames.map((f) => f.offset.dy)) },
+                    blink: median(frames.map((f) => f.blink)),
+                    landmarks: result.landmarks,
+                    crops: crops.slice(-hold.crops),
+                };
             }
         }
 
         await sleep(30);
     }
 
-    throw new PeriocularError('liveness_failed', 'Wajah tidak kembali menghadap kamera. Coba lagi.', {
-        cause: 'not_centered', asked: action, value: closest,
+    throw new PeriocularError('liveness_failed', 'Kepala belum diam menghadap kamera. Coba lagi.', {
+        cause: 'not_centered', ...(center ? { asked: center.action } : {}), value: closest,
     });
+}
+
+/**
+ * Makes sure the eyes that were recorded belong to the face that did the movements, so nobody can do
+ * the movements and then hold up a photo of the account's owner.
+ * @param {Float32Array[][]} holds from runLivenessChallenge()
+ * @param {Float32Array[]} features of the recorded eyes
+ */
+export async function ensureSameFace(extractor, holds, features) {
+    const values = [];
+
+    for (const crops of holds) {
+        const seen = [];
+
+        for (const crop of crops) {
+            seen.push(await extractor.extract(crop));
+        }
+
+        values.push(similarity(seen, features));
+    }
+
+    const lowest = Math.min(...values);
+    console.info(`Periocular liveness: same face ${values.map((v) => v.toFixed(2)).join(', ')}`);
+
+    // Written so that a value that could not be computed also fails.
+    if (!(lowest >= PERIOCULAR_CONFIG.liveness.minSameFaceSimilarity)) {
+        throw new PeriocularError('liveness_failed', 'Muka yang direkam berbeda dengan muka yang melakukan gerakan. Ulangi, dan tetap di depan kamera sampai selesai.', {
+            cause: 'face_changed', value: Math.max(lowest, 0),
+        });
+    }
 }
 
 /**

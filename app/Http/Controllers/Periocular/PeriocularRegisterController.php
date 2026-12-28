@@ -65,6 +65,7 @@ class PeriocularRegisterController extends Controller
             ...PeriocularTemplates::rules('helper_data.templates.*'),
             'projections' => ['required', 'list', 'max:'.PeriocularTemplates::MAX_ENROLLED],
             'projections.*' => PeriocularMatcher::rule(),
+            ...PeriocularFailure::retryRules(),
         ], ['model_version.in' => 'Halaman ini sudah usang. Muat ulang, lalu daftar lagi.']);
 
         $helper = $validated['helper_data'];
@@ -97,6 +98,12 @@ class PeriocularRegisterController extends Controller
             return response()->json(['message' => 'Data pemindaian tidak konsisten. Ulangi pendaftaran.'], 422);
         }
 
+        if (! $matcher->areOnePerson($validated['projections'])) {
+            AuthLog::record($request, 'periocular-register', 'failed', $user, null, 'different_people');
+
+            return response()->json(['message' => 'Rekaman pakai dan tanpa kacamata tidak terlihat seperti orang yang sama. Ulangi di tempat yang terang.'], 422);
+        }
+
         // One at a time, so the same face cannot be enrolled for two accounts at the same moment.
         $refused = Cache::lock(self::LOCK, 60)->block(30, function () use ($request, $matcher, $validated, $user): ?JsonResponse {
             $match = $matcher->findOtherAccount($validated['projections'], $user);
@@ -110,6 +117,7 @@ class PeriocularRegisterController extends Controller
                 'helper_data' => $validated['helper_data'],
                 'model_version' => $validated['model_version'],
                 'last_used_at' => null,
+                'similar_user_id' => $matcher->findSimilarAccount($validated['projections'], $user)?->user_id,
                 ...PeriocularCredential::awaitingApproval(),
             ]);
 
@@ -122,7 +130,7 @@ class PeriocularRegisterController extends Controller
 
         $sessions->endOthers($user, $request->session()->getId());
         $labels = implode('+', array_column($helper['templates'], 'label'));
-        AuthLog::record($request, 'periocular-register', 'success', $user, null, Str::limit('templates:'.$labels, 64, ''));
+        AuthLog::record($request, 'periocular-register', 'success', $user, null, Str::limit(PeriocularFailure::withRetries('templates:'.$labels, $validated), 64, ''));
 
         $response = response()->json(['message' => 'Biometrik periokular berhasil didaftarkan.'], 201);
 

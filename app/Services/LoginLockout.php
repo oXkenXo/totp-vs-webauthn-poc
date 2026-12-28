@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 
 /**
  * Locks an account after repeated wrong guesses, across all IP addresses. Passwords,
- * periocular signatures (a wrong PIN) and TOTP codes are counted apart, so knowing the password does
+ * periocular signatures (a wrong PIN), eye scans and TOTP codes are counted apart, so knowing the password does
  * not reset the other counts.
  *
  * Someone who only knows the email can trigger the lock, so a trusted device has its own count: the
@@ -24,12 +24,18 @@ class LoginLockout
     public const TOTP = 'totp';
 
     /**
+     * Eye scans started without a login. The browser judges the scan, so its failures cannot be trusted
+     * to be reported, but every scan needs a challenge from the server, and that is what is counted.
+     */
+    public const SCAN = 'scan';
+
+    /**
      * The password asked again inside a session, counted per session: guesses on the login page or in
      * another session must not stop the owner from, say, logging out a stolen device.
      */
     public const CONFIRM = 'confirm';
 
-    public const MAX_FAILURES = ['password' => 10, 'signature' => 5, 'totp' => 5, 'confirm' => 10];
+    public const MAX_FAILURES = ['password' => 10, 'signature' => 5, 'totp' => 5, 'scan' => 10, 'confirm' => 10];
 
     private const LOCK_SECONDS = 900;
 

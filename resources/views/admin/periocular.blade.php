@@ -25,6 +25,12 @@
                         <p class="font-semibold">{{ $credential->user->name }}</p>
                         <p class="text-gray-600">NIM {{ $credential->user->nim }} &middot; {{ $credential->user->kelas }} &middot; {{ $credential->user->prodi }}</p>
                         <p class="text-gray-400">{{ $credential->user->email }} &middot; dipindai {{ $credential->updated_at->locale('id')->diffForHumans() }}</p>
+                        @if ($credential->similarUser)
+                            <p class="mt-2 rounded border border-red-300 bg-red-50 px-3 py-2 text-red-800">
+                                <strong>Matanya mirip akun {{ $credential->similarUser->name }} (NIM {{ $credential->similarUser->nim }}).</strong>
+                                Pastikan ini dua orang yang berbeda. Kalau orangnya sama, tolak.
+                            </p>
+                        @endif
                     </div>
                     <div class="flex flex-wrap items-end gap-2">
                         @if ($credential->user_id === auth()->id())

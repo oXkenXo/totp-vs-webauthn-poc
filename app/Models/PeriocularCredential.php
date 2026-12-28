@@ -22,6 +22,7 @@ class PeriocularCredential extends Model
         'approval_code_expires_at',
         'approved_at',
         'approved_by',
+        'similar_user_id',
     ];
 
     /** Raised to end the trust of every device that holds an older one; see PeriocularDevice. */
@@ -35,6 +36,12 @@ class PeriocularCredential extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    /** Another account with eyes that look alike, for the admin to compare. */
+    public function similarUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'similar_user_id');
     }
 
     public function isApproved(): bool

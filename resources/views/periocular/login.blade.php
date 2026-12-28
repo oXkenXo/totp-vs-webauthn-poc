@@ -13,10 +13,15 @@
 
         @include('periocular.partials.camera')
 
+        <p id="periocular-other-ways" class="mt-3 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" hidden>
+            Masih belum berhasil?
+            <a href="{{ route('login') }}" class="font-semibold underline">Masuk dengan password atau passkey</a> dulu.
+        </p>
+
         <form id="periocular-form" class="mt-4 grid gap-4 sm:grid-cols-3">
             <div>
                 <label class="block text-sm font-medium" for="email">Email</label>
-                <input id="email" name="email" type="email" autocomplete="username" required
+                <input id="email" name="email" type="email" value="{{ $email }}" autocomplete="username" required
                     class="mt-1 w-full rounded border border-gray-300">
             </div>
             <div>
@@ -42,14 +47,16 @@
                     </span>
                 </label>
             </div>
+            @if ($askScenario)
             <div class="sm:col-span-3">
-                <label class="block text-xs font-medium text-gray-500" for="scenario">Skenario uji riset (biarkan default jika login biasa)</label>
+                <label class="block text-xs font-medium text-gray-500" for="scenario">Skenario uji riset</label>
                 <select id="scenario" name="scenario" class="mt-1 w-full rounded border border-gray-300 text-sm text-gray-700">
                     <option value="genuine" selected>Pemilik asli (wajah sendiri)</option>
                     <option value="impostor">Uji penyusup (wajah orang lain)</option>
                     <option value="spoof">Uji spoofing (foto/video di layar)</option>
                 </select>
             </div>
+            @endif
         </form>
 
         <p class="mt-4 text-center text-sm text-gray-600">

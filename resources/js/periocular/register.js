@@ -2,7 +2,7 @@
 // key from secret + PIN -> sign server challenge -> send public key + helper data.
 
 import { PERIOCULAR_CONFIG } from './config.js';
-import { EyeCamera, PeriocularError, captureEyeCrops, countdown, playChime, runLivenessChallenge, waitForFace } from './camera.js';
+import { EyeCamera, PeriocularError, captureEyeCrops, countdown, ensureSameFace, playChime, runLivenessChallenge, waitForFace } from './camera.js';
 import { loadFeatureExtractor } from './features.js';
 import { enroll, packProjections } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
@@ -23,6 +23,10 @@ const STATUS_TONES = {
 const setStatus = (text, tone = 'active') => {
     statusEl.textContent = text;
     statusEl.className = `mb-3 rounded-lg border px-4 py-3 text-center text-base font-semibold transition-colors sm:text-lg ${STATUS_TONES[tone] ?? STATUS_TONES.info}`;
+
+    if (tone === 'error') {
+        statusEl.scrollIntoView({ block: 'nearest' });
+    }
 };
 
 // Start the download while the user fills in the form; a failure is reported when it is needed.
@@ -43,6 +47,8 @@ form.addEventListener('submit', async (event) => {
     }
 
     button.disabled = true;
+    // On a phone the button is below the camera, out of sight of the instructions.
+    statusEl.scrollIntoView({ block: 'start' });
     let secret = null;
     let keys = null;
 
@@ -54,7 +60,7 @@ form.addEventListener('submit', async (event) => {
         await camera.start();
 
         await waitForFace(camera, setStatus);
-        await runLivenessChallenge(camera, setStatus);
+        const { retries, holds } = await runLivenessChallenge(camera, setStatus);
 
         // Glasses change the eye region more than lighting does, so someone who sometimes wears them
         // gets a template for each condition; both lock the same key.
@@ -113,6 +119,8 @@ form.addEventListener('submit', async (event) => {
             enrollConditions.push({ label, features });
         }
 
+        // The server compares the second condition (without glasses) with the first.
+        await ensureSameFace(extractor, holds, enrollConditions[0].features);
         const enrollment = enroll(enrollConditions);
         secret = enrollment.secret;
         keys = deriveKeyPair(secret, pin, enrollment.helper.salt);
@@ -128,6 +136,7 @@ form.addEventListener('submit', async (event) => {
             helper_data: enrollment.helper,
             projections: enrollConditions.map(({ features }) => packProjections(features)),
             trust_device: form.remember.checked,
+            retries,
         });
 
         playChime('success');

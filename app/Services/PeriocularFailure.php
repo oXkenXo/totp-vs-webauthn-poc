@@ -11,14 +11,42 @@ use Illuminate\Validation\Rule;
  */
 class PeriocularFailure
 {
-    public const REASONS = ['not_recognized', self::LIVENESS, 'no_face', 'camera_error', 'poor_capture'];
+    public const REASONS = ['not_recognized', self::LIVENESS, 'no_face', 'camera_error', 'virtual_camera', 'poor_capture'];
 
     public const LIVENESS = 'liveness_failed';
 
     /** Which part of the movement challenge stopped a 'liveness_failed' attempt. */
-    public const CAUSES = ['timeout', 'wrong_movement', 'not_centered', 'flat'];
+    public const CAUSES = ['timeout', 'wrong_movement', 'not_centered', 'flat', 'face_changed'];
 
     public const ACTIONS = ['left', 'right', 'up', 'down', 'blink'];
+
+    /** Missed movement challenges a scan may recover from: `liveness.attempts` in config.js, minus one. */
+    public const MAX_RETRIES = 2;
+
+    /**
+     * Causes of the movement challenges missed before a scan succeeded.
+     *
+     * @return array<string, list<string|ValidationRule|\Stringable>>
+     */
+    public static function retryRules(): array
+    {
+        return [
+            'retries' => ['nullable', 'list', 'max:'.self::MAX_RETRIES],
+            'retries.*' => ['string', Rule::in(self::CAUSES)],
+        ];
+    }
+
+    /**
+     * Adds those causes to the log detail of a successful scan, e.g. "template:default redo:timeout".
+     *
+     * @param  array{retries?: list<string>|null}  $validated
+     */
+    public static function withRetries(?string $detail, array $validated): ?string
+    {
+        $retries = implode(',', $validated['retries'] ?? []);
+
+        return $retries === '' ? $detail : trim("{$detail} redo:{$retries}");
+    }
 
     /**
      * @return array<string, list<string|ValidationRule|\Stringable>>

@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PragmaRX\Google2FA\Google2FA;
 use Tests\TestCase;
 
 /**
@@ -57,6 +58,8 @@ class PeriocularAuthTest extends TestCase
             $mock->shouldReceive('belongTogether')->andReturnTrue();
             $mock->shouldReceive('findOtherAccount')->andReturnNull();
             $mock->shouldReceive('openAccount')->andReturnTrue();
+            $mock->shouldReceive('areOnePerson')->andReturnTrue();
+            $mock->shouldReceive('findSimilarAccount')->andReturnNull();
         });
     }
 
@@ -346,6 +349,26 @@ class PeriocularAuthTest extends TestCase
         ])->assertOk();
 
         $this->assertDatabaseHas('auth_logs', ['user_id' => $user->id, 'method' => 'periocular', 'status' => 'success', 'detail' => 'template:default']);
+    }
+
+    public function test_movements_missed_before_a_successful_scan_are_logged(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+        $login = function (array $retries) use ($user, $key): TestResponse {
+            $challenge = $this->postJson('/periokular/login/options', self::credentials($user))->json('challenge');
+
+            return $this->postJson('/periokular/login', [
+                'signature' => $this->sign($key, $this->message('login', $challenge)),
+                'template' => 'default',
+                'retries' => $retries,
+            ]);
+        };
+
+        $login(['timeout', 'made-up'])->assertJsonValidationErrors('retries.1');
+        $login(['timeout', 'timeout', 'timeout'])->assertJsonValidationErrors('retries');
+        $login(['timeout', 'wrong_movement'])->assertOk();
+
+        $this->assertDatabaseHas('auth_logs', ['user_id' => $user->id, 'status' => 'success', 'detail' => 'template:default redo:timeout,wrong_movement']);
     }
 
     public function test_login_ignores_a_template_label_the_account_does_not_have(): void
@@ -699,6 +722,24 @@ class PeriocularAuthTest extends TestCase
         $this->assertEquals(self::HELPER, $options->json('helper_data'));
     }
 
+    public function test_only_a_trusted_device_remembers_the_email(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+        $this->get('/periokular/masuk')->assertOk()->assertDontSee($user->email);
+
+        $this->trustThisDevice($user, $key);
+        $this->get('/periokular/masuk')->assertOk()->assertSee('value="'.$user->email.'"', false);
+
+        $user->periocularCredential()->increment('device_version');
+        $this->get('/periokular/masuk')->assertOk()->assertDontSee($user->email);
+    }
+
+    public function test_the_research_scenario_is_only_asked_in_test_sessions(): void
+    {
+        $this->get('/periokular/masuk')->assertOk()->assertDontSee('id="scenario"', false);
+        $this->get('/periokular/masuk?riset=1')->assertOk()->assertSee('id="scenario"', false);
+    }
+
     public function test_registration_does_not_preselect_trusting_the_device(): void
     {
         $response = $this->actingAs(User::factory()->create())->get('/periokular/daftar')->assertOk();
@@ -824,6 +865,68 @@ class PeriocularAuthTest extends TestCase
 
         $this->travel(15)->minutes();
         $this->attemptLogin($user, $key)->assertOk();
+    }
+
+    public function test_scans_are_limited_even_when_the_browser_reports_no_failure(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+
+        foreach (range(1, 10) as $scan) {
+            $this->travel(30)->seconds();
+            $this->postJson('/periokular/login/options', self::credentials($user))->assertOk();
+        }
+
+        $this->travel(30)->seconds();
+        $this->postJson('/periokular/login/options', self::credentials($user))->assertTooManyRequests()->assertJsonMissingPath('helper_data');
+        $this->assertDatabaseHas('auth_logs', ['user_id' => $user->id, 'detail' => 'too_many_scans']);
+
+        $this->travel(15)->minutes();
+        $this->attemptLogin($user, $key)->assertOk();
+    }
+
+    public function test_a_login_starts_the_count_of_scans_again(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+
+        foreach (range(1, 2) as $round) {
+            foreach (range(1, 8) as $scan) {
+                $this->travel(20)->seconds();
+                $this->postJson('/periokular/login/options', self::credentials($user))->assertOk();
+            }
+
+            $this->travel(20)->seconds();
+            $this->attemptLogin($user, $key)->assertOk();
+            $this->post('/logout');
+        }
+    }
+
+    public function test_eyes_on_a_new_device_do_not_replace_the_authenticator_code(): void
+    {
+        [$user, $key] = $this->enrolledUser();
+        $secret = 'JBSWY3DPEHPK3PXP';
+        $user->forceFill(['totp_secret' => $secret, 'totp_enabled' => true])->save();
+        $cookieName = 'periocular_device_'.$user->id;
+        $challenge = $this->postJson('/periokular/login/options', self::credentials($user))->json('challenge');
+
+        $this->postJson('/periokular/login', ['signature' => $this->sign($key, $this->message('login', $challenge)), 'trust_device' => true])
+            ->assertOk()
+            ->assertExactJson(['redirect' => route('login.totp'), 'logged_in' => false])
+            ->assertCookieMissing($cookieName);
+        $this->assertGuest();
+
+        $this->post('/login/totp', ['code' => '000000'])->assertSessionHasErrors('code')->assertCookieMissing($cookieName);
+        $this->assertGuest();
+
+        $cookie = $this->post('/login/totp', ['code' => app(Google2FA::class)->getCurrentOtp($secret)])
+            ->assertRedirect(route('dashboard'))
+            ->getCookie($cookieName);
+        $this->assertAuthenticatedAs($user);
+        $this->post('/logout');
+
+        // Trusted now, so the eyes and the PIN are enough here.
+        $this->withCredentials()->withCookie($cookie->getName(), $cookie->getValue());
+        $this->attemptLogin($user, $key)->assertOk()->assertJsonPath('logged_in', true);
+        $this->assertAuthenticatedAs($user);
     }
 
     public function test_a_trusted_device_still_works_while_others_are_locked_out(): void

@@ -77,18 +77,30 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   berbeda: 1/10 login berhasil sebelum belajar, 10/10 setelah satu login berhasil dipelajari. Tempat yang
   sangat berbeda (login pertama di sana selalu gagal) tetap perlu daftar ulang.
 - **Cek wajah hidup tanpa model** (`liveness.js`): saat daftar dan login, user diminta 2 gerakan
-  (satu toleh kiri/kanan dan satu gerakan acak lain: toleh, lihat atas/bawah, atau kedip) dengan batas waktu, jadi video yang
+  (satu toleh kiri/kanan dan satu gerakan acak lain: toleh, lihat atas/bawah, atau pejam) dengan batas waktu, jadi video yang
   direkam sebelumnya dan disodorkan ke kamera tidak bisa mengikuti urutannya. Saat menoleh, titik wajah
   dicek apakah bergerak seperti kepala 3D atau seperti gambar datar (foto/layar yang dimiringkan), tanpa
   kamera inframerah. Uji serangan "rekam wajah di HP lalu sodorkan" dicatat di `auth_logs` sebagai
   `liveness_failed`, diikuti penyebab, gerakan, dan angka yang terukur, misalnya
   `liveness_failed:timeout:left:0.081` (diminta toleh kiri, paling jauh 0,081; batasnya `turnThreshold`),
   `liveness_failed:wrong_movement:left>right:0.231`, `liveness_failed:not_centered:up:0.140`, atau
-  `liveness_failed:flat:0.006`. Cari semuanya dengan `detail like 'liveness_failed%'`.
+  `liveness_failed:flat:0.006`. Cari semuanya dengan `detail like 'liveness_failed%'`. Gerakan yang meleset diganti
+  gerakan baru (3 gerakan, bukan 2), maksimal 3 percobaan per pemindaian; kalau akhirnya berhasil, penyebab percobaan sebelumnya ditulis
+  setelah `redo:`, misalnya `template:default redo:timeout`.
+- **Muka tidak bisa ditukar di tengah jalan**: sebelum setiap perintah kepala harus diam selama waktu acak, dan mata yang
+  terlihat saat itu dibandingkan dengan mata yang direkam (`liveness_failed:face_changed`). Jadi melakukan gerakan sendiri
+  lalu menyodorkan foto pemilik ditolak, dan video yang terus bergerak tidak pernah mendapat perintah.
+- **Kamera virtual ditolak** (`virtual_camera`), jalur yang biasa dipakai untuk menyodorkan video atau deepfake. Dikenali
+  dari namanya saja, jadi kamera virtual yang diganti namanya tetap lolos.
+- **Uji penyusup dan foto/video**: buka `/periokular/masuk?riset=1` supaya pilihan skenario muncul. Tanpa itu, setiap
+  login dicatat sebagai pemilik asli (`genuine`).
 - **Satu muka, satu akun, di semua perangkat** (`App\Services\PeriocularMatcher`): saat mendaftar atau menambah rekaman
   (juga yang otomatis setelah login di tempat baru), browser mengirim angka ciri mata. Server mencocokkannya dengan semua akun lain di memori, lalu membuangnya.
   Kalau cocok, ditolak (`duplicate_face` di `auth_logs`) dan admin melihat akun yang bentrok. Untuk laporan: pada saat
   itu server harus dipercaya, karena angka ciri mata membuka rahasia akun sehingga pelindung yang tersisa hanya PIN.
+  Mata yang mirip tapi tidak cukup untuk ditolak ditunjukkan ke admin ("Matanya mirip akun ..."): di foto LFW ini
+  menemukan sekitar separuh muka kembar yang lolos pemeriksaan ketat, dengan 1 peringatan keliru per 150 pasangan.
+  Rekaman pakai dan tanpa kacamata juga harus dari satu orang (`different_people`).
 - Kunci privat dibuat ulang dari mata + PIN setiap login, dipakai untuk satu tanda tangan, lalu dihapus.
 - Server hanya menyimpan **kunci publik** dan **helper data** (`periocular_credentials`) dan memverifikasi
   tanda tangan (`App\Services\EcdsaVerifier`). Gambar mata, PIN, dan kunci privat tidak pernah dikirim; ciri mata hanya
@@ -111,8 +123,10 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   passkey, dan TOTP (juga menambah rekaman) meminta password kalau terakhir diisi lebih dari 15 menit lalu.
 - **PIN mudah ditebak ditolak** saat daftar (`pin.js`), di browser saja karena server tidak pernah menerima PIN.
 - **Kunci akun** (`App\Services\LoginLockout`): 10 password salah, 5 tanda tangan salah (PIN keliru), atau 5 kode TOTP salah mengunci
-  akun 15 menit dari semua alamat IP. Perangkat tepercaya dihitung terpisah, jadi pemilik tetap bisa masuk saat
-  orang lain memicu kunci. Kegagalan `not_recognized` dan sejenisnya tidak dihitung, supaya uji penyusup tetap bisa.
+  akun 15 menit dari semua alamat IP. Begitu juga 10 pemindaian mata tanpa berhasil masuk (`too_many_scans`), dihitung server
+  dari challenge yang diminta. Perangkat tepercaya dihitung terpisah, jadi pemilik tetap bisa masuk saat
+  orang lain memicu kunci. Uji penyusup jadi maksimal 10 kali per akun dalam 15 menit.
+- **Login mata di perangkat baru tetap meminta kode authenticator** kalau TOTP akun itu aktif, karena gambar mata bisa dipalsukan.
 - Halaman: `/periokular/daftar` (setelah login) dan `/periokular/masuk`. Semua percobaan tercatat di `auth_logs`
   dengan metode `periocular`, termasuk alasan gagal (`not_recognized`, `liveness_failed`, `poor_capture`,
   `bad_signature`, ...). Pendaftaran yang gagal di depan kamera dicatat dengan metode `periocular-register`.

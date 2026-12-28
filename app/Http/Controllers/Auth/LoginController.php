@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
 use App\Models\User;
 use App\Services\LoginLockout;
+use App\Services\PeriocularDevice;
 use App\Services\TotpService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -48,6 +49,7 @@ class LoginController extends Controller
 
         if ($user->totp_enabled) {
             Session::put('totp_pending_user_id', $user->id);
+            Session::forget('totp_pending_trust_device');
 
             return redirect()->route('login.totp');
         }
@@ -70,7 +72,7 @@ class LoginController extends Controller
         return view('auth.login-totp');
     }
 
-    public function verifyTotp(Request $request, TotpService $totp, LoginLockout $lockout): RedirectResponse
+    public function verifyTotp(Request $request, TotpService $totp, LoginLockout $lockout, PeriocularDevice $devices): RedirectResponse
     {
         $request->validate(['code' => ['required', 'string']]);
 
@@ -99,13 +101,19 @@ class LoginController extends Controller
         $user->forceFill(['totp_last_timestep' => $timestep])->save();
 
         Session::forget('totp_pending_user_id');
+        $trustDevice = Session::pull('totp_pending_trust_device', false);
         Auth::login($user);
         $request->session()->regenerate();
         $request->session()->passwordConfirmed();
 
         AuthLog::record($request, 'totp', 'success', $user, $this->elapsedMs());
 
-        return redirect()->intended(route('dashboard'));
+        $response = redirect()->intended(route('dashboard'));
+
+        // Asked for at the periocular login that led here.
+        return $trustDevice && $user->periocularCredential?->isApproved()
+            ? $response->withCookie($devices->cookie($user))
+            : $response;
     }
 
     public function destroy(Request $request): RedirectResponse

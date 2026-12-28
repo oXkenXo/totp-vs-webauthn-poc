@@ -55,11 +55,31 @@ class PeriocularErrorCorrection
     }
 
     /**
-     * @param  list<int|float>  $scores
+     * How well the numbers fit the nearest possible bytes, from 0 to 1. Measurable without knowing the
+     * secret, so it also says something about eyes that are too different to decode.
+     *
+     * @param  list<int|float>  $soft
      */
-    private function nearestByte(array $scores): int
+    public function agreement(array $soft): float
     {
-        // Fast Hadamard transform: $scores[p] becomes the agreement with pattern p.
+        $agreement = 0;
+
+        for ($block = 0; $block < self::CODE_BYTES; $block++) {
+            $scores = $this->hadamard(array_slice($soft, $block * self::BLOCK_BITS, self::BLOCK_BITS));
+            $agreement += max(max($scores), -min($scores));
+        }
+
+        return $agreement / max(array_sum(array_map(abs(...), $soft)), 1);
+    }
+
+    /**
+     * Fast Hadamard transform: entry p becomes the agreement with pattern p.
+     *
+     * @param  list<int|float>  $scores
+     * @return list<int|float>
+     */
+    private function hadamard(array $scores): array
+    {
         for ($half = 1; $half < self::BLOCK_BITS; $half *= 2) {
             for ($start = 0; $start < self::BLOCK_BITS; $start += 2 * $half) {
                 for ($i = $start; $i < $start + $half; $i++) {
@@ -71,6 +91,15 @@ class PeriocularErrorCorrection
             }
         }
 
+        return $scores;
+    }
+
+    /**
+     * @param  list<int|float>  $scores
+     */
+    private function nearestByte(array $scores): int
+    {
+        $scores = $this->hadamard($scores);
         $best = 0;
 
         foreach ($scores as $pattern => $score) {

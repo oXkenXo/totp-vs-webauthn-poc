@@ -3,7 +3,7 @@
 // from the eyes, so they must still match the account.
 
 import { PERIOCULAR_CONFIG } from './config.js';
-import { EyeCamera, PeriocularError, captureEyeCrops, countdown, playChime, runLivenessChallenge, waitForFace } from './camera.js';
+import { EyeCamera, PeriocularError, captureEyeCrops, countdown, ensureSameFace, playChime, runLivenessChallenge, waitForFace } from './camera.js';
 import { loadFeatureExtractor } from './features.js';
 import { reproduce } from './fuzzy-extractor.js';
 import { deriveKeyPair, wipe } from './keys.js';
@@ -24,6 +24,10 @@ const STATUS_TONES = {
 const setStatus = (text, tone = 'active') => {
     statusEl.textContent = text;
     statusEl.className = `mb-3 rounded-lg border px-4 py-3 text-center text-base font-semibold transition-colors sm:text-lg ${STATUS_TONES[tone] ?? STATUS_TONES.info}`;
+
+    if (tone === 'error') {
+        statusEl.scrollIntoView({ block: 'nearest' });
+    }
 };
 
 function unlockSecret(features, helper) {
@@ -50,6 +54,8 @@ form.addEventListener('submit', async (event) => {
     }
 
     button.disabled = true;
+    // On a phone the button is below the camera, out of sight of the instructions.
+    statusEl.scrollIntoView({ block: 'start' });
     let secret = null;
     let keys = null;
 
@@ -64,7 +70,7 @@ form.addEventListener('submit', async (event) => {
 
         await camera.start();
         await waitForFace(camera, setStatus);
-        await runLivenessChallenge(camera, setStatus);
+        const { holds } = await runLivenessChallenge(camera, setStatus);
 
         const { enrollStages, enrollFrames, stagePauseMs } = PERIOCULAR_CONFIG.capture;
         const crops = [];
@@ -94,6 +100,7 @@ form.addEventListener('submit', async (event) => {
             features.push(await extractor.extract(crop));
         }
 
+        await ensureSameFace(extractor, holds, features);
         const helper = enrolled.helper_data;
         secret = unlockSecret(features, helper);
         keys = deriveKeyPair(secret, pin, helper.salt);

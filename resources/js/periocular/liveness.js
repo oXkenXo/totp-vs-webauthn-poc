@@ -20,7 +20,7 @@ export const ACTIONS = {
     right: 'Toleh ke KANAN',
     up: 'Lihat ke ATAS',
     down: 'Lihat ke BAWAH',
-    blink: 'PEJAMKAN mata sebentar, lalu BUKA',
+    blink: 'PEJAMKAN mata sampai ada bunyi (1 detik), lalu BUKA',
 };
 
 const TURNS = ['left', 'right'];
@@ -46,6 +46,37 @@ export function pickChallenge(steps, random = Math.random) {
     }
 
     return chosen;
+}
+
+/** Causes that a person trying to follow the instructions can run into. Not 'flat': that is a photo. */
+const RETRYABLE = ['timeout', 'wrong_movement', 'not_centered'];
+
+/**
+ * Runs a movement challenge again, up to `attempts` times, when the user missed a movement. Every run
+ * must pick a new random order, so a recording gains nothing over starting the whole scan again.
+ * @template T
+ * @param {(attempt: number) => Promise<T>} run
+ * @param {number} attempts
+ * @param {(error: Error, next: number) => (void|Promise<void>)} beforeRetry gets the number of the next attempt
+ * @returns {Promise<{result: T, retries: string[]}>} retries: the cause of each run that failed
+ */
+export async function withRetries(run, attempts, beforeRetry) {
+    const retries = [];
+
+    for (;;) {
+        try {
+            return { result: await run(retries.length + 1), retries };
+        } catch (error) {
+            const cause = error.liveness?.cause;
+
+            if (!RETRYABLE.includes(cause) || retries.length + 1 >= attempts) {
+                throw error;
+            }
+
+            retries.push(cause);
+            await beforeRetry(error, retries.length + 1);
+        }
+    }
 }
 
 /**
@@ -229,6 +260,22 @@ export function flatnessResidual(from, to, span) {
 
     // Back from normalised units to pixels, then to eye-corner spans.
     return Math.sqrt(sumSquares / a.points.length) / b.k / span;
+}
+
+const average = (vectors) => vectors[0].map((_, i) => vectors.reduce((sum, v) => sum + v[i], 0) / vectors.length);
+
+/** Cosine similarity of the averages of two sets of feature vectors: 1 is identical, about 0 is unrelated. */
+export function similarity(first, second) {
+    const a = average(first);
+    const b = average(second);
+    const dot = (x, y) => x.reduce((sum, v, i) => sum + v * y[i], 0);
+
+    return dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b) || 1);
+}
+
+/** Software cameras, which can show a video or a deepfake. Known by name only, so a renamed one gets through. */
+export function isVirtualCamera(label) {
+    return /virtual|\bobs\b|manycam|splitcam|xsplit|vcam|snap camera|deepface/i.test(label);
 }
 
 /** Landmarks as pixel points, for flatnessResidual(). */

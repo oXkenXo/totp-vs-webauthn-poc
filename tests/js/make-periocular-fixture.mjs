@@ -58,4 +58,15 @@ const fixture = {
     ),
 };
 
+// Alice's eyes in light so different that they no longer open her enrollment: only pointed out to the admin.
+for (let change = 2.6; !fixture.aliceBarely; change += 0.1) {
+    const barely = alice.map((x) => x + change * gauss());
+
+    if (!reproduce(scans(barely, 20, 0.5), first.helper).secret) {
+        const { helper, projections } = enrolled(barely, 0.5);
+        fixture.aliceBarely = { helper, projections };
+        console.info(`not recognised from a change of ${change.toFixed(1)}`);
+    }
+}
+
 writeFileSync(new URL('../Fixtures/periocular-eyes.json.gz', import.meta.url), gzipSync(JSON.stringify(fixture)));

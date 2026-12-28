@@ -21,7 +21,8 @@ class PeriocularChallenge
 
     private const SESSION_KEY = 'periocular_challenge';
 
-    private const TTL_SECONDS = 120;
+    /** Long enough to load the model on a slow connection and to repeat a missed movement. */
+    private const TTL_SECONDS = 300;
 
     /**
      * @return string The challenge, base64url-encoded.

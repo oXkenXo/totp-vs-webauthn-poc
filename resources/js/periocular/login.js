@@ -5,7 +5,7 @@
 // from another side): that condition is then learned as an extra template for next time.
 
 import { PERIOCULAR_CONFIG } from './config.js';
-import { EyeCamera, PeriocularError, captureEyeCrops, playChime, runLivenessChallenge, waitForFace } from './camera.js';
+import { EyeCamera, PeriocularError, captureEyeCrops, ensureSameFace, playChime, runLivenessChallenge, waitForFace } from './camera.js';
 import { loadFeatureExtractor } from './features.js';
 import { COMBINED, reproduce } from './fuzzy-extractor.js';
 import { buildMessage, deriveKeyPair, signMessage, wipe } from './keys.js';
@@ -17,6 +17,7 @@ const form = document.getElementById('periocular-form');
 const statusEl = document.getElementById('periocular-status');
 const button = document.getElementById('periocular-start');
 const passwordFields = document.getElementById('periocular-password');
+const otherWays = document.getElementById('periocular-other-ways');
 const camera = new EyeCamera(document.getElementById('periocular-video'), document.getElementById('periocular-overlay'));
 const STATUS_TONES = {
     info: 'border-gray-200 bg-gray-50 text-gray-800',
@@ -27,6 +28,10 @@ const STATUS_TONES = {
 const setStatus = (text, tone = 'active') => {
     statusEl.textContent = text;
     statusEl.className = `mb-3 rounded-lg border px-4 py-3 text-center text-base font-semibold transition-colors sm:text-lg ${STATUS_TONES[tone] ?? STATUS_TONES.info}`;
+
+    if (tone === 'error') {
+        statusEl.scrollIntoView({ block: 'nearest' });
+    }
 };
 
 function bestAttemptMetrics(attempts, matchedLabel = null) {
@@ -46,6 +51,10 @@ function bestAttemptMetrics(attempts, matchedLabel = null) {
 
     return { bit_errors: chosen.bitErrors, code_length: chosen.codeLength };
 }
+
+/** Failed logins on this page before the other login methods are pointed out. */
+const FAILURES_BEFORE_OTHER_WAYS = 2;
+let failures = 0;
 
 /** Locks the unlocked secret with this login's bits and stores it, signed with the periocular key. */
 async function learnCondition(secret, privateKey, features) {
@@ -71,6 +80,8 @@ form.addEventListener('submit', async (event) => {
     }
 
     button.disabled = true;
+    // On a phone the button is below the camera, out of sight of the instructions.
+    statusEl.scrollIntoView({ block: 'start' });
     let secret = null;
     let keys = null;
     let challengeIssued = false;
@@ -91,7 +102,7 @@ form.addEventListener('submit', async (event) => {
         await camera.start();
 
         await waitForFace(camera, setStatus);
-        await runLivenessChallenge(camera, setStatus);
+        const { retries, holds } = await runLivenessChallenge(camera, setStatus);
 
         setStatus('Tatap kamera dengan mata terbuka...');
         const crops = await captureEyeCrops(
@@ -109,6 +120,7 @@ form.addEventListener('submit', async (event) => {
             features.push(await extractor.extract(crop));
         }
 
+        await ensureSameFace(extractor, holds, features);
         const result = reproduce(features, options.helper_data);
         attemptMetrics = bestAttemptMetrics(result.attempts, result.template);
         console.info(
@@ -129,19 +141,21 @@ form.addEventListener('submit', async (event) => {
         keys = deriveKeyPair(secret, pin, options.helper_data.salt);
         const signature = signMessage(buildMessage('login', options.challenge), keys.privateKey);
         challengeIssued = false;
-        const { redirect } = await postJson(root.dataset.verifyUrl, {
+        const { redirect, logged_in: loggedIn } = await postJson(root.dataset.verifyUrl, {
             signature,
             template: result.template,
             scenario,
             trust_device: trustDevice,
+            retries,
             ...(attemptMetrics ?? {}),
         });
         const matched = result.attempts.find((attempt) => attempt.label === result.template);
 
         // Opening only with all templates together means none of them covers this place.
         if (
-            result.template === COMBINED ||
-            matched.bitErrors / matched.codeLength >= PERIOCULAR_CONFIG.fuzzyExtractor.adaptMinBitErrorRate
+            loggedIn &&
+            (result.template === COMBINED ||
+                matched.bitErrors / matched.codeLength >= PERIOCULAR_CONFIG.fuzzyExtractor.adaptMinBitErrorRate)
         ) {
             setStatus('Berhasil masuk. Menyimpan kondisi tempat ini supaya login berikutnya lebih stabil...');
             // Best effort: the login already succeeded, so a failure here must not block it.
@@ -151,7 +165,7 @@ form.addEventListener('submit', async (event) => {
         }
 
         playChime('success');
-        setStatus('Berhasil masuk! Kunci privat sudah dihapus dari perangkat ini.', 'ok');
+        setStatus(loggedIn ? 'Berhasil masuk! Kunci privat sudah dihapus dari perangkat ini.' : 'Mata dan PIN cocok. Lanjut ke kode authenticator...', 'ok');
         form.pin.value = '';
         form.password.value = '';
         window.location.href = redirect;
@@ -164,10 +178,10 @@ form.addEventListener('submit', async (event) => {
 
         if (error.passwordRequired) {
             passwordFields.hidden = false;
-            form.password.focus();
 
             // Not an error yet: every device starts with only email and PIN.
             if (!password) {
+                form.password.focus();
                 button.disabled = false;
 
                 return setStatus(error.message, 'info');
@@ -175,6 +189,7 @@ form.addEventListener('submit', async (event) => {
         }
 
         setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');
+        otherWays.hidden = ++failures < FAILURES_BEFORE_OTHER_WAYS;
         button.disabled = false;
     } finally {
         camera.stop();

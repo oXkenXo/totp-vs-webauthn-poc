@@ -4,8 +4,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    ACTIONS, blinkThresholds, flatnessResidual, judgeMovement, movement, noseOffset, pickChallenge, strongestOther,
+    ACTIONS, blinkThresholds, flatnessResidual, isVirtualCamera, judgeMovement, movement, noseOffset, pickChallenge, similarity,
+    strongestOther, withRetries,
 } from '../../resources/js/periocular/liveness.js';
+import { PERIOCULAR_CONFIG } from '../../resources/js/periocular/config.js';
 
 let seed = 11;
 const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -88,6 +90,50 @@ test('a turn seen from a phone below the face is not mistaken for looking down',
 
     assert.equal(judgeMovement('left', { left: 0.05, right: -0.05, up: -0.4, down: 0.4 }), 'wrong', 'a large other movement still fails');
     assert.equal(judgeMovement('up', { left: 0, right: 0, up: -0.16, down: 0.16 }), 'wrong', 'so does the opposite one');
+});
+
+test('a missed movement gives a new challenge, a photo does not', async () => {
+    const missed = (cause) => Object.assign(new Error(cause), { liveness: { cause } });
+    /** Runs with the given outcomes: a cause fails, null succeeds. */
+    const scan = async (outcomes, runs = []) => {
+        const run = async () => {
+            runs.push(outcomes[runs.length]);
+
+            if (runs.at(-1)) {
+                throw missed(runs.at(-1));
+            }
+        };
+
+        return { ...(await withRetries(run, 3, () => {}).catch((error) => ({ failed: error.message }))), runs: runs.length };
+    };
+
+    assert.deepEqual((await scan(['timeout', 'wrong_movement', null])).retries, ['timeout', 'wrong_movement']);
+    assert.deepEqual((await scan([null])).retries, []);
+    assert.deepEqual(await scan(['timeout', 'timeout', 'not_centered', null]), { failed: 'not_centered', runs: 3 });
+    assert.deepEqual(await scan(['flat', null]), { failed: 'flat', runs: 1 });
+    await assert.rejects(withRetries(async () => { throw new Error('camera'); }, 3, () => {}), /camera/);
+});
+
+test('the recorded eyes are compared with the face that moved', () => {
+    const { minSameFaceSimilarity: limit } = PERIOCULAR_CONFIG.liveness;
+    const person = () => Array.from({ length: 512 }, () => noise(1));
+    const scans = (base, count, amount) => Array.from({ length: count }, () => base.map((v) => v + noise(amount)));
+
+    for (let i = 0; i < 20; i++) {
+        const owner = person();
+        assert.ok(similarity(scans(owner, 3, 1.5), scans(owner, 15, 1.5)) > 2 * limit, 'the same eyes a moment later');
+        assert.ok(similarity(scans(person(), 3, 1.5), scans(owner, 15, 1.5)) < limit, 'a photo of someone else');
+    }
+});
+
+test('software cameras are recognised by name, ordinary ones are not', () => {
+    for (const label of ['OBS Virtual Camera', 'ManyCam Virtual Webcam', 'XSplit VCam', 'Snap Camera', 'OBS-Camera']) {
+        assert.ok(isVirtualCamera(label), label);
+    }
+
+    for (const label of ['', 'Integrated Webcam (0bda:5539)', 'HD User Facing', 'camera2 1, facing front', 'Kamera Depan', 'FaceTime HD Camera', 'Logitech BRIO', 'Hobsons Webcam']) {
+        assert.ok(!isVirtualCamera(label), label);
+    }
 });
 
 test('blink limits follow the score of the open eyes', () => {

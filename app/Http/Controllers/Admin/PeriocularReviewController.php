@@ -22,7 +22,7 @@ class PeriocularReviewController extends Controller
     public function index(): View
     {
         return view('admin.periocular', [
-            'pending' => PeriocularCredential::with('user')->whereNull('approved_at')->latest('updated_at')->get(),
+            'pending' => PeriocularCredential::with(['user', 'similarUser'])->whereNull('approved_at')->latest('updated_at')->get(),
             'approved' => PeriocularCredential::with(['user', 'approver'])->whereNotNull('approved_at')->latest('approved_at')->paginate(25),
             'duplicates' => AuthLog::with(['user', 'matchedUser'])->where('detail', 'duplicate_face')->latest()->limit(10)->get(),
         ]);

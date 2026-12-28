@@ -29,11 +29,15 @@ class PeriocularLoginController extends Controller
 {
     public const SCENARIOS = ['genuine', 'impostor', 'spoof'];
 
-    public function show(): View
+    public function show(Request $request, PeriocularDevice $devices): View
     {
         Session::put('auth_flow_started_at', microtime(true));
 
-        return view('periocular.login');
+        return view('periocular.login', [
+            'email' => $devices->rememberedEmail($request),
+            // Only for test sessions: anyone else would have to wonder what to choose.
+            'askScenario' => $request->boolean('riset'),
+        ]);
     }
 
     public function options(Request $request, PeriocularChallenge $challenges, PeriocularDevice $devices, LoginLockout $lockout): JsonResponse
@@ -90,6 +94,12 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => 'Metode pengenalan mata sudah diperbarui sejak kamu mendaftar. Daftarkan ulang matamu.'], 422);
         }
 
+        if (! $lockout->begin($request, LoginLockout::SCAN, $email, $user)) {
+            AuthLog::record($request, 'periocular', 'failed', $user, null, 'too_many_scans');
+
+            return response()->json(['message' => $lockout->message($request, LoginLockout::SCAN, $email, $user)], 429);
+        }
+
         Session::put('auth_flow_started_at', microtime(true));
 
         return response()->json([
@@ -109,6 +119,7 @@ class PeriocularLoginController extends Controller
             'bit_errors' => ['nullable', 'integer', 'min:0', 'max:65535'],
             'code_length' => ['nullable', 'integer', 'min:1', 'max:65535'],
             'trust_device' => ['nullable', 'boolean'],
+            ...PeriocularFailure::retryRules(),
         ]);
 
         $pending = $challenges->consume($request, PeriocularChallenge::PURPOSE_LOGIN);
@@ -149,9 +160,7 @@ class PeriocularLoginController extends Controller
         }
 
         $lockout->clear($request, LoginLockout::SIGNATURE, $user->email, $user);
-        Auth::login($user);
-        $request->session()->regenerate();
-        $devices->markProven($request);
+        $lockout->clear($request, LoginLockout::SCAN, $user->email, $user);
         $credential->forceFill(['last_used_at' => now()])->save();
 
         // Which enrolled condition matched, as reported by the browser (it cannot be verified here),
@@ -160,11 +169,24 @@ class PeriocularLoginController extends Controller
         $labels = [...array_column($credential->helper_data['templates'] ?? [], 'label'), 'combined'];
         $template = in_array($validated['template'] ?? null, $labels, true) ? 'template:'.$validated['template'] : null;
 
-        AuthLog::record($request, 'periocular', 'success', $user, $this->elapsedMs(), $template, $bitErrors, $codeLength, $scenario);
+        AuthLog::record($request, 'periocular', 'success', $user, $this->elapsedMs(), PeriocularFailure::withRetries($template, $validated), $bitErrors, $codeLength, $scenario);
 
-        $response = response()->json(['redirect' => route('dashboard')]);
+        $isTrusted = $devices->trustedId($request, $user) !== null;
 
-        if ($request->boolean('trust_device') && $devices->trustedId($request, $user) === null) {
+        // A picture of the eyes can be faked, so a new device also needs the authenticator app when there is one.
+        if ($user->totp_enabled && ! $isTrusted) {
+            Session::put('totp_pending_user_id', $user->id);
+            Session::put('totp_pending_trust_device', $request->boolean('trust_device'));
+
+            return response()->json(['redirect' => route('login.totp'), 'logged_in' => false]);
+        }
+
+        Auth::login($user);
+        $request->session()->regenerate();
+        $devices->markProven($request);
+        $response = response()->json(['redirect' => route('dashboard'), 'logged_in' => true]);
+
+        if ($request->boolean('trust_device') && ! $isTrusted) {
             $response->withCookie($devices->cookie($user));
         }
 

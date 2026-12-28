@@ -59,9 +59,20 @@ export const PERIOCULAR_CONFIG = {
     // the nose tip moves from its frontal position, in eye-corner spans.
     liveness: {
         steps: 2, // RESEARCH: 1 left/right turn (for 3D flatness check) + 1 random action for faster UX
+        retrySteps: 3, // after a miss: 54 possible orders instead of 14, so trying again helps a video less
+        attempts: 3, // scans rarely fail on the eyes but often on a movement, so ask new ones before giving up
+        retryPauseMs: 1800, // time to read why and face the camera again
         stepTimeoutMs: 8000, // each movement must happen within this time after it is asked for
         hintAfterMs: 3500, // then tell the user how to make the movement easier to see
         centerTimeoutMs: 8000, // time to face the camera again between movements
+        // Before every instruction the head must be still for a random time, so a video that just keeps moving
+        // fails. The eyes seen in those moments must also be the ones recorded afterwards.
+        hold: { minMs: 400, maxMs: 1000, minFrames: 5, crops: 3, maxShift: 0.05 },
+        // RESEARCH: cosine similarity of the features. Between single LFW photos of different people it is above
+        // this for 0.1% (99.9th percentile 0.20-0.21); within one scan the same eyes should be far higher.
+        minSameFaceSimilarity: 0.2,
+        maxMissingFaceMs: 1000, // a face that is gone longer may have been swapped
+        maxExtraFaceMs: 300,
         turnThreshold: 0.12, // RESEARCH: nose shift counted as a left/right turn (~12 degrees)
         pitchThreshold: 0.085, // RESEARCH: nose shift counted as looking up/down
         centerThreshold: 0.1, // back within this of the frontal position counts as facing the camera

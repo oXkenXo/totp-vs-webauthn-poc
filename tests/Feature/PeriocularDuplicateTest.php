@@ -132,6 +132,45 @@ class PeriocularDuplicateTest extends TestCase
         $this->enroll($owner, $this->eyes['aliceAgain'])->assertCreated();
     }
 
+    public function test_an_admin_is_told_about_eyes_that_only_look_alike(): void
+    {
+        [$alice, $second, $bob] = User::factory()->count(3)->create()->all();
+        $this->enroll($alice, $this->eyes['alice'])->assertCreated();
+        $this->enroll($bob, $this->eyes['bob'])->assertCreated();
+        $this->assertNull($bob->periocularCredential->similar_user_id);
+
+        // Too different to refuse, and the person enrolling is not told.
+        $this->enroll($second, $this->eyes['aliceBarely'])->assertCreated()->assertExactJson(['message' => 'Biometrik periokular berhasil didaftarkan.']);
+        $this->get('/account/security')->assertDontSee($alice->name);
+
+        $admin = User::factory()->create();
+        config(['auth.admin_emails' => [$admin->email]]);
+        $this->actingAs($admin)->get('/admin/periokular')->assertSee("Matanya mirip akun {$alice->name} (NIM {$alice->nim})");
+    }
+
+    public function test_two_people_cannot_share_one_account(): void
+    {
+        $user = User::factory()->create();
+        $matcher = app(PeriocularMatcher::class);
+        $this->assertTrue($matcher->areOnePerson([$this->eyes['alice']['projections'], $this->eyes['aliceAgain']['projections']]));
+        $this->assertTrue($matcher->areOnePerson([$this->eyes['alice']['projections']]));
+
+        // Both templates lock Bob's secret, but one was made from Alice's eyes.
+        $helper = $this->eyes['bob']['helper'];
+        $helper['templates'][] = ['label' => 'no-glasses'] + $this->eyes['aliceInBobsAccount']['template'];
+        $this->actingAs($user)->postJson('/periokular/register/options')->assertOk();
+        $this->postJson('/periokular/register', [
+            'public_key' => '04'.str_repeat('ab', 64),
+            'signature' => str_repeat('ab', 64),
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
+            'helper_data' => $helper,
+            'projections' => [$this->eyes['bob']['projections'], $this->eyes['aliceInBobsAccount']['projections']],
+        ])->assertUnprocessable()->assertJsonPath('message', 'Rekaman pakai dan tanpa kacamata tidak terlihat seperti orang yang sama. Ulangi di tempat yang terang.');
+
+        $this->assertDatabaseCount('periocular_credentials', 0);
+        $this->assertDatabaseHas('auth_logs', ['user_id' => $user->id, 'detail' => 'different_people']);
+    }
+
     public function test_accounts_that_shared_a_face_before_the_rule_can_only_keep_one(): void
     {
         [$first, $second, $reviewed] = User::factory()->count(3)->create(['password' => 'password'])->all();

@@ -57,6 +57,19 @@ class PeriocularDevice
         return $device['id'] ?? null;
     }
 
+    /** The account that trusted this device last, so its owner does not have to type the email again. */
+    public function rememberedEmail(Request $request): ?string
+    {
+        return collect($request->cookies->all())
+            ->filter(fn (mixed $value, string $name): bool => is_string($value) && str_starts_with($name, self::PREFIX))
+            ->map(fn (string $value): mixed => json_decode($value, true))
+            ->filter(fn (mixed $device): bool => is_array($device))
+            ->sortByDesc('expires_at')
+            ->map(fn (array $device): ?User => User::find($device['user_id'] ?? null))
+            ->first(fn (?User $user): bool => $this->trustedId($request, $user) !== null)
+            ?->email;
+    }
+
     /** Remembers in this session that a periocular login just succeeded. */
     public function markProven(Request $request): void
     {

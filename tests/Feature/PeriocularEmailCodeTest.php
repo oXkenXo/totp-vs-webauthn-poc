@@ -306,21 +306,35 @@ class PeriocularEmailCodeTest extends TestCase
             ->assertExactJson(['message' => 'Kode gagal dikirim. Coba lagi nanti, atau masuk dengan cara lain.']);
     }
 
-    public function test_the_code_replaces_the_password_when_enrolling(): void
+    /** A computer left open often has its owner's email open too. */
+    public function test_the_code_alone_does_not_enroll_eyes_in_an_open_session(): void
     {
         $user = User::factory()->create();
         $this->withSession(['auth.password_confirmed_at' => 0]);
 
-        $this->actingAs($user)->get('/periokular/daftar')->assertOk()->assertSee('Kirim kode');
-        $this->postJson('/periokular/register/options')->assertStatus(423);
+        $this->actingAs($user)->get('/periokular/daftar')->assertRedirect(route('password.confirm'));
         $this->confirmEmail($user);
-        $this->get('/periokular/daftar')->assertOk()->assertSee('id="pin"', false);
+        $this->get('/periokular/daftar')->assertRedirect(route('password.confirm'));
+        $this->postJson('/periokular/register/options')->assertStatus(423);
+
+        $this->post('/account/confirm-password', ['password' => 'password'])->assertRedirect('/periokular/daftar');
+        $this->enroll($user, 'alice')->assertCreated()->assertJsonPath('active', true);
+    }
+
+    public function test_someone_who_just_logged_in_with_the_eyes_can_enroll_again_without_the_password(): void
+    {
+        $user = $this->userWithActiveEyes();
+        $this->withSession(['auth.password_confirmed_at' => 0]);
+        $this->postJson('/periokular/login/options', ['email' => $user->email]);
+        $this->postJson('/periokular/login/options', ['email' => $user->email, 'code' => $this->lastCode()])->assertOk();
+        $this->postJson('/periokular/login', ['signature' => str_repeat('ab', 64)])->assertJsonPath('logged_in', true);
+
+        $this->get('/periokular/daftar')->assertOk()->assertSee('Kirim kode');
+        $this->confirmEmail($user);
         $this->enroll($user, 'alice')->assertCreated()->assertJsonPath('active', true);
 
-        // The way without the email, and removing the eyes, still ask for it.
-        $this->postJson('/periokular/register/options')->assertStatus(423);
-        $this->get('/periokular/daftar?tanpa_email=1')->assertRedirect(route('password.confirm'));
-        $this->delete('/periokular')->assertRedirect(route('password.confirm'));
+        $this->travel(16)->minutes();
+        $this->get('/periokular/daftar')->assertRedirect(route('password.confirm'));
     }
 
     public function test_the_code_replaces_the_password_when_adding_a_recording(): void

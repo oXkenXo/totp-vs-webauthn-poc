@@ -130,9 +130,11 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   Admin ditentukan lewat `ADMIN_EMAILS` (pisahkan dengan koma); **buat akunnya dulu**, baru tulis emailnya: email tidak
   diverifikasi, jadi email admin ditolak di halaman daftar. Pendaftaran dari sebelum
   aturan ini tidak pernah dibandingkan dengan akun lain, jadi persetujuannya dicabut dan pemiliknya harus daftar ulang.
-- **Mendaftar mata dan menambah rekaman cukup dengan kode email** (`App\Http\Middleware\ConfirmPeriocularChange`), tanpa
-  password. Yang tidak bisa membuka emailnya memakai password (`?tanpa_email=1`). Batasannya: di laptop yang ditinggal
-  terbuka bersama emailnya, orang lain bisa mengganti mata akun itu.
+- **Masuk dengan mata tidak pernah meminta password** (kecuali pengirim email belum diatur). Password hanya menjaga
+  pemasangan mata (`App\Http\Middleware\ConfirmPeriocularChange`): mendaftar atau mengganti mata butuh kode email **dan**
+  baru masuk dengan mata atau password (15 menit terakhir), kalau tidak passwordnya diminta lagi. Jadi laptop yang
+  ditinggal terbuka bersama emailnya tidak cukup untuk memasang mata orang lain, kecuali dalam 15 menit pertama.
+  Menambah rekaman cukup dengan kode email, karena rekamannya harus cocok dengan mata yang sudah terdaftar.
 - **Mengubah cara login lain butuh password** (`ConfirmPasswordController`): menghapus mata, serta passkey dan TOTP,
   meminta password kalau terakhir diisi lebih dari 15 menit lalu.
 - **PIN mudah ditebak ditolak** saat daftar (`pin.js`), di browser saja karena server tidak pernah menerima PIN.

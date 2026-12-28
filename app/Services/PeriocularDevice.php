@@ -82,12 +82,18 @@ class PeriocularDevice
      */
     public function mayFetchHelperData(Request $request): bool
     {
+        return $this->isRecentlyProven($request) || $this->trustedId($request, $request->user()) !== null;
+    }
+
+    /** Whether the password or the eyes were checked in this session a moment ago. */
+    public function isRecentlyProven(Request $request): bool
+    {
         $provenAt = max(
             (int) $request->session()->get(self::PROVEN_AT, 0),
             (int) $request->session()->get('auth.password_confirmed_at', 0),
         );
 
-        return now()->getTimestamp() - $provenAt <= self::PROVEN_SECONDS || $this->trustedId($request, $request->user()) !== null;
+        return now()->getTimestamp() - $provenAt <= self::PROVEN_SECONDS;
     }
 
     private function name(User $user): string

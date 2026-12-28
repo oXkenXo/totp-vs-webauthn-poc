@@ -47,7 +47,7 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::middleware('auth')->group(function () {
-    // Adding, replacing or removing a login method needs a recently entered password; new eyes an emailed code.
+    // Adding, replacing or removing a login method needs a recently entered password; for the eyes see ConfirmPeriocularChange.
     $confirmPassword = RequirePassword::using(null, ConfirmPasswordController::TIMEOUT_SECONDS);
     Route::get('account/confirm-password', [ConfirmPasswordController::class, 'show'])->name('password.confirm');
     Route::post('account/confirm-password', [ConfirmPasswordController::class, 'store'])->name('password.confirm.store');

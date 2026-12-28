@@ -3,7 +3,7 @@
         <h1 class="mb-1 text-lg font-semibold text-brand-700">Konfirmasi Password</h1>
         <p class="mb-6 text-sm text-gray-500">
             Isi password akun <strong>{{ auth()->user()->email }}</strong> sebelum mengubah cara login. Ini mencegah orang lain
-            mendaftarkan mata atau passkey miliknya di akunmu.
+            mendaftarkan mata atau passkey miliknya di akunmu. Masuk dengan mata tetap tanpa password.
         </p>
 
         @if ($errors->any())

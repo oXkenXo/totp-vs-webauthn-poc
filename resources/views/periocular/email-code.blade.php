@@ -4,7 +4,7 @@
         <h1 class="mb-1 text-lg font-semibold text-brand-700">Buktikan emailmu</h1>
         <p class="mb-6 text-sm text-gray-600">
             Kami kirim kode 6 angka ke <strong class="break-words">{{ auth()->user()->email }}</strong>. Ini memastikan hanya pemilik akun
-            yang bisa {{ $isExtraRecording ? 'menambah rekaman' : 'mendaftarkan' }} mata. Setelah itu tinggal pindai mata, tanpa password.
+            yang bisa {{ $isExtraRecording ? 'menambah rekaman' : 'mendaftarkan' }} mata. Setelah itu tinggal pindai mata.
         </p>
 
         @if ($errors->any())

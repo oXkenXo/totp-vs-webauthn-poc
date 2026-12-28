@@ -105,7 +105,8 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   jadi admin melihat pemindaiannya, mencocokkan kartu mahasiswa, lalu mengisi kode 6 angka yang muncul di layar
   pendaftar (berlaku 15 menit). Daftar ulang perlu disetujui lagi, dan admin tidak bisa menyetujui akunnya sendiri.
   Admin ditentukan lewat `ADMIN_EMAILS` (pisahkan dengan koma); **buat akunnya dulu**, baru tulis emailnya: email tidak
-  diverifikasi. Pendaftaran lama tetap aktif dan bisa dicabut dari halaman itu.
+  diverifikasi, jadi email admin ditolak di halaman daftar. Pendaftaran dari sebelum
+  aturan ini tidak pernah dibandingkan dengan akun lain, jadi persetujuannya dicabut dan pemiliknya harus daftar ulang.
 - **Mengubah cara login butuh password** (`ConfirmPasswordController`): mendaftar, mengganti, atau menghapus mata,
   passkey, dan TOTP (juga menambah rekaman) meminta password kalau terakhir diisi lebih dari 15 menit lalu.
 - **PIN mudah ditebak ditolak** saat daftar (`pin.js`), di browser saja karena server tidak pernah menerima PIN.

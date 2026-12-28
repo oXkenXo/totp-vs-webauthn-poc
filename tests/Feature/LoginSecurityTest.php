@@ -72,6 +72,17 @@ class LoginSecurityTest extends TestCase
         $this->assertFalse(User::find($ids[1])->isAdmin());
     }
 
+    public function test_an_admin_address_without_an_account_cannot_be_registered_by_anyone(): void
+    {
+        config(['auth.admin_emails' => ['kepala.lab@example.com']]);
+
+        $this->post(route('register'), [
+            'name' => 'A', 'nim' => '1', 'prodi' => 'TI', 'kelas' => 'A', 'email' => 'Kepala.Lab@example.com',
+            'password' => 'secret-password-123', 'password_confirmation' => 'secret-password-123',
+        ])->assertSessionHasErrors(['email' => 'The email has already been taken.']);
+        $this->assertDatabaseEmpty('users');
+    }
+
     public function test_guesses_elsewhere_do_not_stop_the_owner_from_confirming_the_password(): void
     {
         $user = User::factory()->create(['password' => 'secret-password-123']);

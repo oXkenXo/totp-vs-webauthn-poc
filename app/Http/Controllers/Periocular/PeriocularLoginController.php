@@ -80,7 +80,9 @@ class PeriocularLoginController extends Controller
         }
 
         if (! $credential->isApproved()) {
-            return response()->json(['message' => 'Pendaftaran matamu masih menunggu persetujuan admin. Masuk dengan password dulu.'], 422);
+            return response()->json(['message' => $credential->hasActiveApprovalCode()
+                ? 'Pendaftaran matamu masih menunggu persetujuan admin. Masuk dengan password dulu.'
+                : 'Pendaftaran matamu belum disetujui admin. Masuk dengan password, lalu daftar ulang mata di depan admin.'], 422);
         }
 
         // Eyes of another version were never compared with the other accounts.

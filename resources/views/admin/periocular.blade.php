@@ -73,7 +73,7 @@
                 <div class="flex items-center justify-between gap-4 border-t py-2 text-sm">
                     <span>
                         {{ $credential->user->name }} (NIM {{ $credential->user->nim }})
-                        <span class="text-gray-400">&middot; {{ $credential->approver ? 'oleh '.$credential->approver->name : 'terdaftar sebelum ada persetujuan' }}</span>
+                        <span class="text-gray-400">&middot; {{ $credential->approver ? 'oleh '.$credential->approver->name : 'oleh admin yang akunnya sudah dihapus' }}</span>
                     </span>
                     <form method="POST" action="{{ route('admin.periocular.destroy', $credential) }}" onsubmit="return confirm('Cabut persetujuan dan hapus data matanya?')">
                         @csrf @method('DELETE')

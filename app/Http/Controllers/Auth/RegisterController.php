@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class RegisterController extends Controller
@@ -30,9 +31,11 @@ class RegisterController extends Controller
             'nim' => ['required', 'string', 'max:20', 'unique:users,nim'],
             'prodi' => ['required', 'string', 'max:255'],
             'kelas' => ['required', 'string', 'max:20'],
-            'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
+            // Emails are not verified, so an admin's address must not be free for anyone to register. The
+            // admin registers before the address is listed; the message is the one for a taken email.
+            'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email', Rule::notIn(config('auth.admin_emails'))],
             'password' => ['required', 'confirmed', 'min:8'],
-        ]);
+        ], ['email.not_in' => __('validation.unique', ['attribute' => 'email'])]);
 
         $user = User::create([
             ...$validated,

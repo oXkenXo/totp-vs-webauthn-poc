@@ -132,6 +132,34 @@ class PeriocularDuplicateTest extends TestCase
         $this->enroll($owner, $this->eyes['aliceAgain'])->assertCreated();
     }
 
+    public function test_accounts_that_shared_a_face_before_the_rule_can_only_keep_one(): void
+    {
+        [$first, $second, $reviewed] = User::factory()->count(3)->create(['password' => 'password'])->all();
+        $this->enroll($first, $this->eyes['alice'])->assertCreated();
+        $credential = PeriocularCredential::sole();
+        $credential->replicate()->forceFill(['user_id' => $second->id])->save();
+        PeriocularCredential::query()->update(['approved_at' => now(), 'approval_code' => null, 'approval_code_expires_at' => null]);
+        $approved = $credential->replicate()->forceFill([
+            'user_id' => $reviewed->id, 'model_version' => 'other', 'approved_at' => now(), 'approved_by' => $first->id,
+        ]);
+        $approved->save();
+
+        $migration = require glob(database_path('migrations/*_withdraw_periocular_enrollments_no_admin_approved.php'))[0];
+        $migration->up();
+
+        $this->assertTrue($approved->refresh()->isApproved());
+        auth()->logout();
+        foreach ([$first, $second] as $user) {
+            $this->postJson('/periokular/login/options', ['email' => $user->email, 'password' => 'password'])
+                ->assertUnprocessable()
+                ->assertJsonPath('message', 'Pendaftaran matamu belum disetujui admin. Masuk dengan password, lalu daftar ulang mata di depan admin.');
+        }
+
+        $this->withSession(['auth.password_confirmed_at' => time()]);
+        $this->enroll($second, $this->eyes['aliceAgain'])->assertSuccessful();
+        $this->enroll($first, $this->eyes['alice'])->assertUnprocessable()->assertExactJson(self::REFUSED);
+    }
+
     public function test_the_eyes_are_not_stored(): void
     {
         $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();

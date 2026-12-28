@@ -44,6 +44,11 @@ class PeriocularTemplateController extends Controller
             return response()->json(['message' => 'Akun ini belum mendaftarkan biometrik periokular.'], 422);
         }
 
+        // Eyes of another version were never compared with the other accounts.
+        if (! $credential->hasCurrentModel()) {
+            return response()->json(['message' => 'Metode pengenalan mata sudah diperbarui sejak kamu mendaftar. Daftarkan ulang matamu.'], 422);
+        }
+
         if (! $devices->mayFetchHelperData($request)) {
             return response()->json(['message' => 'Konfirmasi password dulu.'], 423);
         }
@@ -113,7 +118,7 @@ class PeriocularTemplateController extends Controller
             }
 
             // Before openAccount(), so an admin sees whose eyes they were.
-            $match = $matcher->findOtherAccount($validated['projections'], $user, $credential->model_version);
+            $match = $matcher->findOtherAccount($validated['projections'], $user);
 
             if ($match !== null) {
                 return PeriocularRegisterController::refuseDuplicate($request, 'periocular-adapt', $match);

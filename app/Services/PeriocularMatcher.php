@@ -13,6 +13,13 @@ use App\Models\User;
  */
 class PeriocularMatcher
 {
+    /**
+     * The only version of the eye features that is accepted, equal to the one in
+     * resources/js/periocular/features.js (a JavaScript test compares them). Eyes of different versions
+     * cannot be compared, so a browser that could name its own version would avoid the check.
+     */
+    public const MODEL_VERSION = 'fusion-v2-whitened512-13664dd7b296b2ff';
+
     /** Must equal fuzzyExtractor in resources/js/periocular/config.js. */
     private const SCHEME = 'simhash-hadamard-rs-v3';
 
@@ -76,12 +83,12 @@ class PeriocularMatcher
      *
      * @param  list<string>  $projections
      */
-    public function findOtherAccount(array $projections, User $user, string $modelVersion): ?PeriocularCredential
+    public function findOtherAccount(array $projections, User $user): ?PeriocularCredential
     {
         $scans = array_map($this->unpack(...), $projections);
 
         $others = PeriocularCredential::where('user_id', '!=', $user->id)
-            ->where('model_version', $modelVersion)
+            ->where('model_version', self::MODEL_VERSION)
             ->lazyById(50);
 
         foreach ($others as $credential) {

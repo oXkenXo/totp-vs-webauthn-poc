@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\PeriocularCredential;
 use App\Models\User;
+use App\Services\PeriocularMatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -121,7 +122,7 @@ class PeriocularReviewTest extends TestCase
             'user_id' => ($user ?? User::factory()->create())->id,
             'public_key' => '04'.str_repeat('ab', 64),
             'helper_data' => ['salt' => str_repeat('0', 32), 'check' => str_repeat('0', 32), 'templates' => [['label' => 'default']]],
-            'model_version' => 'test',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             ...PeriocularCredential::awaitingApproval(),
             'approval_code' => '012345',
         ]);

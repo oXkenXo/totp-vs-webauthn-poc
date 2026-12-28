@@ -17,6 +17,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
@@ -53,7 +54,7 @@ class PeriocularRegisterController extends Controller
         $validated = $request->validate([
             'public_key' => ['required', 'string', 'regex:/^04[0-9a-f]{128}$/'],
             'signature' => ['required', 'string', 'regex:/^[0-9a-f]{128}$/'],
-            'model_version' => ['required', 'string', 'max:64'],
+            'model_version' => ['required', 'string', Rule::in([PeriocularMatcher::MODEL_VERSION])],
             'trust_device' => ['nullable', 'boolean'],
             'helper_data' => ['required', 'array'],
             'helper_data.salt' => ['required', 'string', 'regex:/^[0-9a-f]{32}$/'],
@@ -64,7 +65,7 @@ class PeriocularRegisterController extends Controller
             ...PeriocularTemplates::rules('helper_data.templates.*'),
             'projections' => ['required', 'list', 'max:'.PeriocularTemplates::MAX_ENROLLED],
             'projections.*' => PeriocularMatcher::rule(),
-        ]);
+        ], ['model_version.in' => 'Halaman ini sudah usang. Muat ulang, lalu daftar lagi.']);
 
         $helper = $validated['helper_data'];
 
@@ -98,7 +99,7 @@ class PeriocularRegisterController extends Controller
 
         // One at a time, so the same face cannot be enrolled for two accounts at the same moment.
         $refused = Cache::lock(self::LOCK, 60)->block(30, function () use ($request, $matcher, $validated, $user): ?JsonResponse {
-            $match = $matcher->findOtherAccount($validated['projections'], $user, $validated['model_version']);
+            $match = $matcher->findOtherAccount($validated['projections'], $user);
 
             if ($match !== null) {
                 return self::refuseDuplicate($request, 'periocular-register', $match);

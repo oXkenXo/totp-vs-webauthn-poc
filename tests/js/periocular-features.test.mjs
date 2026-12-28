@@ -105,6 +105,13 @@ test('the version changes with the transform, so a new one forces re-enrollment'
     assert.ok(version.length <= 64, 'fits the model_version column');
 });
 
+test('the server accepts exactly this version', async () => {
+    const { version } = createFeatureExtractor({ outputSize: 512 });
+    const matcher = await readFile(new URL('../../app/Services/PeriocularMatcher.php', import.meta.url), 'utf8');
+
+    assert.equal(matcher.match(/MODEL_VERSION = '([^']+)'/)[1], version);
+});
+
 test('a damaged transform file is refused', () => {
     assert.throws(() => parseTransform(new ArrayBuffer(64)), /rusak/);
 });

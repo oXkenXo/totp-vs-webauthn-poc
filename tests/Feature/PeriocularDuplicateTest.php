@@ -6,6 +6,7 @@ use App\Http\Controllers\Periocular\PeriocularRegisterController;
 use App\Models\PeriocularCredential;
 use App\Models\User;
 use App\Services\EcdsaVerifier;
+use App\Services\PeriocularMatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
@@ -51,6 +52,14 @@ class PeriocularDuplicateTest extends TestCase
         $admin = User::factory()->create();
         config(['auth.admin_emails' => [$admin->email]]);
         $this->actingAs($admin)->get('/admin/periokular')->assertSee("Mukanya cocok dengan akun {$alice->name}");
+    }
+
+    public function test_the_check_cannot_be_avoided_with_another_model_version(): void
+    {
+        $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();
+
+        $this->enroll(User::factory()->create(), $this->eyes['alice'], 'made-up-version')->assertJsonValidationErrors('model_version');
+        $this->assertDatabaseCount('periocular_credentials', 1);
     }
 
     public function test_other_eyes_and_the_owners_own_eyes_can_be_enrolled(): void
@@ -109,14 +118,14 @@ class PeriocularDuplicateTest extends TestCase
     /**
      * @param  array{helper: array<string, mixed>, projections: string}  $eyes
      */
-    private function enroll(User $user, array $eyes): TestResponse
+    private function enroll(User $user, array $eyes, string $modelVersion = PeriocularMatcher::MODEL_VERSION): TestResponse
     {
         $this->actingAs($user)->postJson('/periokular/register/options')->assertOk();
 
         return $this->postJson('/periokular/register', [
             'public_key' => '04'.str_repeat('ab', 64),
             'signature' => str_repeat('ab', 64),
-            'model_version' => 'test-v1',
+            'model_version' => $modelVersion,
             'helper_data' => $eyes['helper'],
             'projections' => [$eyes['projections']],
         ]);

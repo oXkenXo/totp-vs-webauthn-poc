@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\PeriocularMatcher;
 use App\Services\PeriocularTemplates;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -39,6 +40,11 @@ class PeriocularCredential extends Model
     public function isApproved(): bool
     {
         return $this->approved_at !== null;
+    }
+
+    public function hasCurrentModel(): bool
+    {
+        return $this->model_version === PeriocularMatcher::MODEL_VERSION;
     }
 
     public function hasActiveApprovalCode(): bool

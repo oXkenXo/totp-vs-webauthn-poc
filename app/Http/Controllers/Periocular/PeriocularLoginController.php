@@ -83,6 +83,11 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => 'Pendaftaran matamu masih menunggu persetujuan admin. Masuk dengan password dulu.'], 422);
         }
 
+        // Eyes of another version were never compared with the other accounts.
+        if (! $credential->hasCurrentModel()) {
+            return response()->json(['message' => 'Metode pengenalan mata sudah diperbarui sejak kamu mendaftar. Daftarkan ulang matamu.'], 422);
+        }
+
         Session::put('auth_flow_started_at', microtime(true));
 
         return response()->json([

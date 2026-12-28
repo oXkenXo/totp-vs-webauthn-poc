@@ -75,7 +75,7 @@ class PeriocularAuthTest extends TestCase
         $this->postJson('/periokular/register', [
             'public_key' => $key['public_hex'],
             'signature' => $this->sign($key, $this->message('register', $challenge)),
-            'model_version' => 'pixel-grid-v1-48x24',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'helper_data' => self::HELPER,
             'projections' => [self::blankProjections()],
         ])->assertCreated();
@@ -94,7 +94,7 @@ class PeriocularAuthTest extends TestCase
         $this->postJson('/periokular/register', [
             'public_key' => $key['public_hex'],
             'signature' => $this->sign($key, $this->message('register', $challenge)),
-            'model_version' => 'pixel-grid-v1-48x24',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'helper_data' => ['templates' => [['indices' => [0, 1, 2]] + self::TEMPLATE]] + self::HELPER,
             'projections' => [self::blankProjections()],
         ])->assertUnprocessable();
@@ -115,7 +115,7 @@ class PeriocularAuthTest extends TestCase
         $this->postJson('/periokular/register', [
             'public_key' => $key['public_hex'],
             'signature' => $this->sign($key, $this->message('register', $challenge)),
-            'model_version' => 'fusion-v1',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'helper_data' => $helper,
             'projections' => [self::blankProjections()],
         ])->assertCreated();
@@ -142,7 +142,7 @@ class PeriocularAuthTest extends TestCase
         $this->postJson('/periokular/register', [
             'public_key' => $key['public_hex'],
             'signature' => $this->sign($key, $this->message('register', $challenge)),
-            'model_version' => 'fusion-v2',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'helper_data' => $helper,
             'projections' => [self::blankProjections()],
         ])->assertCreated();
@@ -250,7 +250,7 @@ class PeriocularAuthTest extends TestCase
         $this->actingAs($user)->get('/periokular/tambah')->assertOk()->assertSee('masih bisa menambah 3 rekaman');
         $this->postJson('/periokular/templates/options')
             ->assertOk()
-            ->assertJson(['helper_data' => self::HELPER, 'model_version' => 'pixel-grid-v1-48x24']);
+            ->assertJson(['helper_data' => self::HELPER, 'model_version' => PeriocularMatcher::MODEL_VERSION]);
     }
 
     public function test_a_session_left_open_does_not_get_the_helper_data(): void
@@ -326,7 +326,7 @@ class PeriocularAuthTest extends TestCase
         $this->postJson('/periokular/register', [
             'public_key' => $key['public_hex'],
             'signature' => $this->sign($key, $this->message('register', $challenge)),
-            'model_version' => 'fusion-v1',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'helper_data' => ['templates' => $templates] + self::HELPER,
             'projections' => [self::blankProjections()],
         ])->assertUnprocessable();
@@ -381,7 +381,7 @@ class PeriocularAuthTest extends TestCase
         $this->postJson('/periokular/register', [
             'public_key' => $this->newKey()['public_hex'],
             'signature' => $this->sign($this->newKey(), $this->message('register', $challenge)),
-            'model_version' => 'pixel-grid-v1-48x24',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'helper_data' => self::HELPER,
             'projections' => [self::blankProjections()],
         ])->assertUnprocessable();
@@ -397,7 +397,7 @@ class PeriocularAuthTest extends TestCase
         $payload = [
             'public_key' => $key['public_hex'],
             'signature' => $this->sign($key, $this->message('register', $challenge)),
-            'model_version' => 'pixel-grid-v1-48x24',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'helper_data' => self::HELPER,
             'projections' => [self::blankProjections()],
         ];
@@ -411,6 +411,18 @@ class PeriocularAuthTest extends TestCase
         $user = User::factory()->create();
 
         $this->postJson('/periokular/login/options', self::credentials($user))->assertUnprocessable();
+    }
+
+    public function test_eyes_of_another_model_version_must_be_enrolled_again(): void
+    {
+        [$user] = $this->enrolledUser();
+        $user->periocularCredential->update(['model_version' => 'made-up-version']);
+
+        $this->postJson('/periokular/login/options', self::credentials($user))
+            ->assertUnprocessable()
+            ->assertJsonMissingPath('helper_data')
+            ->assertJsonPath('message', 'Metode pengenalan mata sudah diperbarui sejak kamu mendaftar. Daftarkan ulang matamu.');
+        $this->actingAs($user)->postJson('/periokular/templates/options')->assertUnprocessable()->assertJsonMissingPath('helper_data');
     }
 
     public function test_user_logs_in_with_a_valid_signature(): void
@@ -725,7 +737,7 @@ class PeriocularAuthTest extends TestCase
         $cookie = $this->postJson('/periokular/register', [
             'public_key' => $key['public_hex'],
             'signature' => $this->sign($key, $this->message('register', $challenge)),
-            'model_version' => 'fusion-v1',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'helper_data' => ['salt' => $salt] + self::HELPER,
             'trust_device' => true,
             'projections' => [self::blankProjections()],
@@ -908,7 +920,7 @@ class PeriocularAuthTest extends TestCase
             'user_id' => $user->id,
             'public_key' => $key['public_hex'],
             'helper_data' => self::HELPER,
-            'model_version' => 'pixel-grid-v1-48x24',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'approved_at' => now(),
         ]);
 

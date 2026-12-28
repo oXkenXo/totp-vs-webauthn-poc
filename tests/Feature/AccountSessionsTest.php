@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\PeriocularCredential;
 use App\Models\User;
 use App\Services\PeriocularDevice;
+use App\Services\PeriocularMatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -80,7 +81,7 @@ class AccountSessionsTest extends TestCase
             'user_id' => $user->id,
             'public_key' => '04'.str_repeat('ab', 64),
             'helper_data' => ['salt' => str_repeat('0', 32), 'check' => str_repeat('0', 32), 'templates' => [['label' => 'default']]],
-            'model_version' => 'test',
+            'model_version' => PeriocularMatcher::MODEL_VERSION,
             'approved_at' => now(),
         ]);
     }

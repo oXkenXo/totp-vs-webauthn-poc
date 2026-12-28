@@ -72,6 +72,33 @@ class LoginSecurityTest extends TestCase
         $this->assertFalse(User::find($ids[1])->isAdmin());
     }
 
+    public function test_guesses_elsewhere_do_not_stop_the_owner_from_confirming_the_password(): void
+    {
+        $user = User::factory()->create(['password' => 'secret-password-123']);
+        $confirm = fn (string $session, string $password) => $this->withCookie(config('session.cookie'), $session)
+            ->actingAs($user)
+            ->post(route('password.confirm.store'), ['password' => $password]);
+
+        foreach (range(1, 10) as $i) {
+            $this->withServerVariables(['REMOTE_ADDR' => "203.0.113.{$i}"])->post(route('login'), ['email' => $user->email, 'password' => 'wrong']);
+        }
+
+        // Someone at a stolen laptop is still limited, but only in that session.
+        foreach (range(1, 10) as $i) {
+            $confirm(str_repeat('a', 40), 'wrong')->assertSessionHasErrors(['password' => 'Password salah.']);
+        }
+
+        $confirm(str_repeat('a', 40), 'secret-password-123')->assertSessionHasErrors('password');
+        $confirm(str_repeat('b', 40), 'secret-password-123')->assertSessionHasNoErrors();
+    }
+
+    public function test_other_sites_cannot_frame_the_pages(): void
+    {
+        $this->get(route('login'))
+            ->assertHeader('X-Frame-Options', 'DENY')
+            ->assertHeader('Content-Security-Policy', "frame-ancestors 'none'");
+    }
+
     public function test_passkey_login_is_rate_limited_with_a_json_message(): void
     {
         $this->freezeTime();

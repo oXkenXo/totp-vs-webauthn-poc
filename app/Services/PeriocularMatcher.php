@@ -4,11 +4,12 @@ namespace App\Services;
 
 use App\Models\PeriocularCredential;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Finds out whether newly enrolled eyes already belong to another account, so one face gets one
- * account on every device. For this the browser sends the eyes' projections (numbers, no image) once
- * at enrollment. They are compared in memory and must never be stored or logged: together with
+ * account on every device. For this the browser sends the eyes' projections (numbers, no image)
+ * at enrollment and with every added recording. They are compared in memory and must never be stored or logged: together with
  * helper data they unlock an account's secret, leaving only the PIN.
  */
 class PeriocularMatcher
@@ -79,7 +80,8 @@ class PeriocularMatcher
     }
 
     /**
-     * Another user's enrollment that these eyes open, approved or not.
+     * Another user's enrollment that these eyes open: approved, or still waiting for an admin. One whose
+     * code ran out can never be approved, so it must not keep the real owner of the eyes out.
      *
      * @param  list<string>  $projections
      */
@@ -89,6 +91,7 @@ class PeriocularMatcher
 
         $others = PeriocularCredential::where('user_id', '!=', $user->id)
             ->where('model_version', self::MODEL_VERSION)
+            ->where(fn (Builder $query) => $query->whereNotNull('approved_at')->orWhere('approval_code_expires_at', '>', now()))
             ->lazyById(50);
 
         foreach ($others as $credential) {

@@ -67,8 +67,8 @@ class PeriocularTemplateController extends Controller
             'kind' => ['required', Rule::in(array_keys(PeriocularTemplates::PREFIXES))],
             'template' => ['required', 'array'],
             ...PeriocularTemplates::rules('template'),
-            // A recording made on purpose could be of someone else; a learned one just opened this account.
-            'projections' => ['required_if:kind,session', 'list', 'size:1'],
+            // Also for a learned one: that it just opened this account is only the browser's word.
+            'projections' => ['required', 'list', 'size:1'],
             'projections.*' => PeriocularMatcher::rule(),
         ]);
 
@@ -112,23 +112,21 @@ class PeriocularTemplateController extends Controller
             return response()->json(['message' => 'PIN tidak cocok dengan PIN saat mendaftar.'], 422);
         }
 
-        if ($validated['kind'] === 'session') {
-            if (! $matcher->belongTogether($validated['projections'], ['templates' => [$template]] + $credential->helper_data)) {
-                return response()->json(['message' => 'Data pemindaian tidak konsisten. Ulangi rekaman.'], 422);
-            }
+        if (! $matcher->belongTogether($validated['projections'], ['templates' => [$template]] + $credential->helper_data)) {
+            return response()->json(['message' => 'Data pemindaian tidak konsisten. Ulangi rekaman.'], 422);
+        }
 
-            // Before openAccount(), so an admin sees whose eyes they were.
-            $match = $matcher->findOtherAccount($validated['projections'], $user);
+        // Before openAccount(), so an admin sees whose eyes they were.
+        $match = $matcher->findOtherAccount($validated['projections'], $user);
 
-            if ($match !== null) {
-                return PeriocularRegisterController::refuseDuplicate($request, 'periocular-adapt', $match);
-            }
+        if ($match !== null) {
+            return PeriocularRegisterController::refuseDuplicate($request, 'periocular-adapt', $match);
+        }
 
-            if (! $matcher->openAccount($validated['projections'], $credential->helper_data)) {
-                AuthLog::record($request, 'periocular-adapt', 'failed', $user, null, 'not_recognized');
+        if (! $matcher->openAccount($validated['projections'], $credential->helper_data)) {
+            AuthLog::record($request, 'periocular-adapt', 'failed', $user, null, 'not_recognized');
 
-                return response()->json(['message' => 'Mata tidak cocok dengan akun ini.'], 422);
-            }
+            return response()->json(['message' => 'Mata tidak cocok dengan akun ini.'], 422);
         }
 
         $result = PeriocularTemplates::add($templates, $template, $validated['kind']);

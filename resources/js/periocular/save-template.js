@@ -13,8 +13,6 @@ export function saveTemplate({ kind, challenge, storeUrl, secret, privateKey, fe
     const { label, ...template } = addTemplate(secret, kind, features);
     const signature = signMessage(buildMessage('adapt', `${challenge}|${templateDigest(template)}`), privateKey);
 
-    // A recording made on purpose is compared with the other accounts, so it cannot be someone else's.
-    const projections = kind === 'session' ? { projections: [packProjections(features)] } : {};
-
-    return postJson(storeUrl, { kind, template, signature, ...projections });
+    // The server checks that these are the account's own eyes and nobody else's, then discards them.
+    return postJson(storeUrl, { kind, template, signature, projections: [packProjections(features)] });
 }

@@ -106,6 +106,32 @@ class PeriocularDuplicateTest extends TestCase
         $this->record($bob, $session)->assertJsonValidationErrors('projections');
     }
 
+    public function test_a_learned_recording_is_checked_like_one_made_on_purpose(): void
+    {
+        $bob = User::factory()->create();
+        $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();
+        $this->enroll($bob, $this->eyes['bob'])->assertCreated();
+
+        $this->record($bob, ['projections' => null] + $this->eyes['strangerInBobsAccount'], 'adapt')->assertJsonValidationErrors('projections');
+        $this->record($bob, ['projections' => $this->eyes['bob']['projections']] + $this->eyes['strangerInBobsAccount'], 'adapt')->assertUnprocessable();
+        $this->record($bob, $this->eyes['strangerInBobsAccount'], 'adapt')->assertExactJson(['message' => 'Mata tidak cocok dengan akun ini.']);
+        $this->record($bob, $this->eyes['aliceInBobsAccount'], 'adapt')->assertExactJson(self::REFUSED);
+        $this->assertCount(1, $bob->periocularCredential()->sole()->helper_data['templates']);
+
+        $this->record($bob, $this->eyes['bobsNewSession'], 'adapt')->assertCreated()->assertJsonPath('label', 'adapt-1');
+    }
+
+    public function test_an_enrollment_that_was_never_approved_does_not_keep_the_owner_out(): void
+    {
+        $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();
+        $owner = User::factory()->create();
+
+        $this->enroll($owner, $this->eyes['aliceAgain'])->assertExactJson(self::REFUSED);
+        $this->travel(PeriocularCredential::APPROVAL_CODE_MINUTES + 1)->minutes();
+        $this->withSession(['auth.password_confirmed_at' => now()->getTimestamp()]);
+        $this->enroll($owner, $this->eyes['aliceAgain'])->assertCreated();
+    }
+
     public function test_the_eyes_are_not_stored(): void
     {
         $this->enroll(User::factory()->create(), $this->eyes['alice'])->assertCreated();
@@ -134,12 +160,12 @@ class PeriocularDuplicateTest extends TestCase
     /**
      * @param  array{template: array<string, mixed>, projections: ?string}  $eyes
      */
-    private function record(User $user, array $eyes): TestResponse
+    private function record(User $user, array $eyes, string $kind = 'session'): TestResponse
     {
         $this->actingAs($user)->postJson('/periokular/templates/options')->assertOk();
 
         return $this->postJson('/periokular/templates', [
-            'kind' => 'session',
+            'kind' => $kind,
             'template' => $eyes['template'],
             'signature' => str_repeat('ab', 64),
             ...($eyes['projections'] === null ? [] : ['projections' => [$eyes['projections']]]),

@@ -23,7 +23,13 @@ class LoginLockout
 
     public const TOTP = 'totp';
 
-    public const MAX_FAILURES = ['password' => 10, 'signature' => 5, 'totp' => 5];
+    /**
+     * The password asked again inside a session, counted per session: guesses on the login page or in
+     * another session must not stop the owner from, say, logging out a stolen device.
+     */
+    public const CONFIRM = 'confirm';
+
+    public const MAX_FAILURES = ['password' => 10, 'signature' => 5, 'totp' => 5, 'confirm' => 10];
 
     private const LOCK_SECONDS = 900;
 
@@ -70,7 +76,9 @@ class LoginLockout
     /** Keyed by email, not user, so unknown emails lock the same way and reveal nothing. */
     private function key(Request $request, string $kind, string $email, ?User $user): string
     {
-        $source = $this->devices->trustedId($request, $user) ?? 'other';
+        $source = $kind === self::CONFIRM
+            ? 'session:'.hash('sha256', $request->session()->getId())
+            : $this->devices->trustedId($request, $user) ?? 'other';
 
         return "lockout|{$kind}|{$source}|".hash('sha256', Str::lower($email));
     }

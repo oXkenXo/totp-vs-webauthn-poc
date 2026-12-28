@@ -30,8 +30,8 @@ class ConfirmPasswordController extends Controller
         $request->validate(['password' => ['required', 'string']]);
         $user = $request->user();
 
-        if (! $lockout->begin($request, LoginLockout::PASSWORD, $user->email, $user)) {
-            return back()->withErrors(['password' => $lockout->message($request, LoginLockout::PASSWORD, $user->email, $user)]);
+        if (! $lockout->begin($request, LoginLockout::CONFIRM, $user->email, $user)) {
+            return back()->withErrors(['password' => $lockout->message($request, LoginLockout::CONFIRM, $user->email, $user)]);
         }
 
         if (! User::passwordMatches($user, $request->string('password')->toString())) {
@@ -40,7 +40,7 @@ class ConfirmPasswordController extends Controller
             return back()->withErrors(['password' => 'Password salah.']);
         }
 
-        $lockout->clear($request, LoginLockout::PASSWORD, $user->email, $user);
+        $lockout->clear($request, LoginLockout::CONFIRM, $user->email, $user);
         $request->session()->passwordConfirmed();
 
         return redirect()->intended(route('account.security'));

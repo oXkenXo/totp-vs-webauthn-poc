@@ -282,6 +282,7 @@ class PeriocularAuthTest extends TestCase
         $loginChallenge = $this->postJson('/periokular/login/options', self::credentials($user))->json('challenge');
 
         $this->actingAs($user)->postJson('/periokular/templates', [
+            'projections' => [self::blankProjections()],
             'kind' => 'adapt',
             'template' => $content,
             'signature' => $this->sign($key, $this->message('adapt', $loginChallenge.'|'.PeriocularTemplates::digest($content))),

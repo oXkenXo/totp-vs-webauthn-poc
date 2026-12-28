@@ -13,8 +13,8 @@
         <h1 class="mb-1 text-lg font-semibold text-brand-700">Daftarkan Biometrik Periokular</h1>
         <p class="mb-4 text-sm text-gray-600">
             Kamera membaca area sekitar mata. Gambar mata, PIN, dan kunci privat tidak pernah dikirim ke server.
-            <strong>Satu muka hanya untuk satu akun:</strong> saat mendaftar atau menambah rekaman, angka ciri matamu dikirim
-            sekali untuk dicocokkan dengan akun lain, lalu dibuang dan tidak disimpan.
+            <strong>Satu muka hanya untuk satu akun:</strong> saat mendaftar atau menambah rekaman (kadang otomatis setelah login di tempat baru),
+            angka ciri matamu dikirim untuk dicocokkan dengan akun lain, lalu dibuang dan tidak disimpan.
         </p>
 
         <p class="mb-4 rounded border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-700">

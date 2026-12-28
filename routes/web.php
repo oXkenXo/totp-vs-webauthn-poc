@@ -43,7 +43,7 @@ Route::middleware('auth')->group(function () {
     // Adding, replacing or removing a login method needs a recently entered password.
     $confirmPassword = RequirePassword::using(null, ConfirmPasswordController::TIMEOUT_SECONDS);
     Route::get('account/confirm-password', [ConfirmPasswordController::class, 'show'])->name('password.confirm');
-    Route::post('account/confirm-password', [ConfirmPasswordController::class, 'store'])->middleware('throttle:10,1')->name('password.confirm.store');
+    Route::post('account/confirm-password', [ConfirmPasswordController::class, 'store'])->name('password.confirm.store');
 
     Route::post('logout', [LoginController::class, 'destroy'])->name('logout');
 

@@ -140,7 +140,7 @@ class PeriocularDuplicateTest extends TestCase
         $this->assertNull($bob->periocularCredential->similar_user_id);
 
         // Too different to refuse, and the person enrolling is not told.
-        $this->enroll($second, $this->eyes['aliceBarely'])->assertCreated()->assertExactJson(['message' => 'Biometrik periokular berhasil didaftarkan.']);
+        $this->enroll($second, $this->eyes['aliceBarely'])->assertCreated()->assertExactJson(['message' => 'Biometrik periokular berhasil didaftarkan.', 'active' => false]);
         $this->get('/account/security')->assertDontSee($alice->name);
 
         $admin = User::factory()->create();

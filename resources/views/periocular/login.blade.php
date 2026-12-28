@@ -34,11 +34,21 @@
                     Masuk
                 </button>
             </div>
-            <div id="periocular-password" class="space-y-2 sm:col-span-3" hidden>
-                <label class="block text-sm font-medium" for="password">Password akun</label>
-                <p class="text-xs text-gray-500">Hanya diminta di perangkat yang belum kamu percayai, supaya orang yang cuma tahu emailmu tidak bisa mencoba-coba.</p>
-                <input id="password" name="password" type="password" autocomplete="current-password"
-                    class="w-full rounded border border-gray-300">
+            <div id="periocular-proof" class="space-y-2 sm:col-span-3" hidden>
+                @if ($usesEmailCode)
+                    <label class="block text-sm font-medium" for="code">Kode dari email</label>
+                    <p class="text-xs text-gray-500">Hanya diminta di perangkat yang belum kamu percayai. Kalau tidak ada di kotak masuk, cek folder spam.</p>
+                    <div class="flex items-center gap-3">
+                        <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"
+                            class="w-40 rounded border border-gray-300 text-center text-lg tracking-[0.2em]">
+                        <button id="periocular-resend" type="button" class="text-sm text-brand-700 hover:underline disabled:opacity-50">Kirim ulang kode</button>
+                    </div>
+                @else
+                    <label class="block text-sm font-medium" for="password">Password akun</label>
+                    <p class="text-xs text-gray-500">Hanya diminta di perangkat yang belum kamu percayai, supaya orang yang cuma tahu emailmu tidak bisa mencoba-coba.</p>
+                    <input id="password" name="password" type="password" autocomplete="current-password"
+                        class="w-full rounded border border-gray-300">
+                @endif
                 <label class="flex items-start gap-2 text-sm text-gray-600">
                     <input id="trust_device" name="trust_device" type="checkbox" class="mt-0.5 rounded border-gray-300">
                     <span>

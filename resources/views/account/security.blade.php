@@ -56,7 +56,11 @@
                 <div class="mb-3 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                     <strong>Menunggu persetujuan admin.</strong> Login mata baru bisa dipakai setelah disetujui.
                     @if ($periocular->hasActiveApprovalCode())
-                        Tunjukkan kode ini dan kartu mahasiswamu ke admin yang melihat pemindaianmu:
+                        @if ($periocular->email_confirmed_at)
+                            Admin perlu memeriksa pendaftaran ini dulu. Tunjukkan kode ini dan kartu mahasiswamu ke admin:
+                        @else
+                            Tunjukkan kode ini dan kartu mahasiswamu ke admin yang melihat pemindaianmu:
+                        @endif
                         <span class="my-2 block text-center text-3xl font-bold tracking-[0.3em]">{{ $periocular->approval_code }}</span>
                         Kode berlaku sampai {{ $periocular->approval_code_expires_at->locale('id')->diffForHumans() }}.
                     @else

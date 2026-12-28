@@ -697,7 +697,7 @@ class PeriocularAuthTest extends TestCase
                 ->assertUnprocessable()
                 ->assertExactJson([
                     'message' => 'Perangkat ini belum dikenal. Isi password akun, lalu tekan Masuk lagi.',
-                    'password_required' => true,
+                    'proof_required' => true,
                 ]);
         }
     }
@@ -709,7 +709,7 @@ class PeriocularAuthTest extends TestCase
         foreach ([$user->email, 'nobody@example.com'] as $email) {
             $this->postJson('/periokular/login/options', ['email' => $email, 'password' => 'wrong'])
                 ->assertUnprocessable()
-                ->assertExactJson(['message' => 'Email atau password salah.', 'password_required' => true]);
+                ->assertExactJson(['message' => 'Email atau password salah.', 'proof_required' => true]);
         }
 
         $this->assertDatabaseHas('auth_logs', ['user_id' => $user->id, 'method' => 'periocular', 'status' => 'failed', 'detail' => 'bad_password']);
@@ -809,7 +809,7 @@ class PeriocularAuthTest extends TestCase
 
     public function test_registration_does_not_preselect_trusting_the_device(): void
     {
-        $response = $this->actingAs(User::factory()->create())->get('/periokular/daftar')->assertOk();
+        $response = $this->actingAs(User::factory()->create())->get('/periokular/daftar?lewat_admin=1')->assertOk();
 
         $this->assertMatchesRegularExpression('/<input id="remember"[^>]*>/', $response->getContent());
         $this->assertDoesNotMatchRegularExpression('/<input id="remember"[^>]*\bchecked\b/', $response->getContent());
@@ -870,7 +870,7 @@ class PeriocularAuthTest extends TestCase
         $this->withCookie('periocular_device_'.$bob->id, $cookie)
             ->postJson('/periokular/login/options', ['email' => $bob->email])
             ->assertUnprocessable()
-            ->assertJsonPath('password_required', true);
+            ->assertJsonPath('proof_required', true);
     }
 
     public function test_device_trust_ends_after_its_period(): void

@@ -38,7 +38,8 @@ RUN echo 'Listen ${PORT}' > /etc/apache2/ports.conf
 
 # Settings every host needs; the host itself only has to supply APP_KEY and DB_URL.
 ENV APP_NAME="iGracias Auth POC" APP_ENV=production APP_DEBUG=false DB_CONNECTION=pgsql \
-    LOG_CHANNEL=stderr PORT=80 SESSION_SECURE_COOKIE=true TRUSTED_PROXIES=*
+    LOG_CHANNEL=stderr PORT=80 SESSION_SECURE_COOKIE=true TRUSTED_PROXIES=* \
+    MAIL_HOST=smtp.gmail.com MAIL_PORT=587 MAIL_FROM_NAME=PerioStecu
 
 EXPOSE 80
 CMD ["sh", "scripts/docker-start.sh"]

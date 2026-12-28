@@ -16,7 +16,10 @@ const root = document.getElementById('periocular-login');
 const form = document.getElementById('periocular-form');
 const statusEl = document.getElementById('periocular-status');
 const button = document.getElementById('periocular-start');
-const passwordFields = document.getElementById('periocular-password');
+// Only asked on a device that is not trusted yet: a code from the account's email, or the password.
+const proofFields = document.getElementById('periocular-proof');
+const proofInput = proofFields.querySelector('[name=code], [name=password]');
+const resendButton = document.getElementById('periocular-resend');
 const otherWays = document.getElementById('periocular-other-ways');
 const camera = new EyeCamera(document.getElementById('periocular-video'), document.getElementById('periocular-overlay'));
 const STATUS_TONES = {
@@ -67,12 +70,23 @@ async function learnCondition(secret, privateKey, features) {
 // Start the download while the user fills in the form; a failure is reported when it is needed.
 loadFeatureExtractor().catch(() => {});
 
+resendButton?.addEventListener('click', async () => {
+    resendButton.disabled = true;
+    // The server always answers with an error here, because the code still has to be typed.
+    await postJson(root.dataset.optionsUrl, { email: form.email.value.trim(), resend: true }).catch((error) =>
+        setStatus(error.proofRequired ? 'Kode baru sudah dikirim. Pakai kode dari email yang terbaru.' : error.message, error.proofRequired ? 'info' : 'error'),
+    );
+    proofInput.value = '';
+    proofInput.focus();
+    resendButton.disabled = false;
+});
+
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const email = form.email.value.trim();
     const pin = form.pin.value;
-    const password = passwordFields.hidden ? '' : form.password.value;
-    const trustDevice = !passwordFields.hidden && form.trust_device.checked;
+    const proof = proofFields.hidden ? '' : proofInput.value.trim();
+    const trustDevice = !proofFields.hidden && form.trust_device.checked;
     // Only asked in a test session; the server ignores it anywhere else.
     const scenario = form.scenario?.value || null;
 
@@ -90,7 +104,7 @@ form.addEventListener('submit', async (event) => {
 
     try {
         setStatus('Meminta challenge dari server...');
-        const options = await postJson(root.dataset.optionsUrl, { email, ...(password ? { password } : {}) });
+        const options = await postJson(root.dataset.optionsUrl, { email, ...(proof ? { [proofInput.name]: proof } : {}) });
         challengeIssued = true;
 
         setStatus('Menyalakan kamera dan memuat model...');
@@ -168,7 +182,7 @@ form.addEventListener('submit', async (event) => {
         playChime('success');
         setStatus(loggedIn ? 'Berhasil masuk! Kunci privat sudah dihapus dari perangkat ini.' : 'Mata dan PIN cocok. Lanjut ke kode authenticator...', 'ok');
         form.pin.value = '';
-        form.password.value = '';
+        proofInput.value = '';
         window.location.href = redirect;
     } catch (error) {
         console.error(error);
@@ -177,12 +191,12 @@ form.addEventListener('submit', async (event) => {
             await reportFailure(root.dataset.verifyUrl, error, { scenario, ...(attemptMetrics ?? {}) });
         }
 
-        if (error.passwordRequired) {
-            passwordFields.hidden = false;
+        if (error.proofRequired) {
+            proofFields.hidden = false;
 
             // Not an error yet: every device starts with only email and PIN.
-            if (!password) {
-                form.password.focus();
+            if (!proof) {
+                proofInput.focus();
                 button.disabled = false;
 
                 return setStatus(error.message, 'info');

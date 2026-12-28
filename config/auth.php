@@ -18,6 +18,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Email domains for eye enrollment
+    |--------------------------------------------------------------------------
+    |
+    | Comma-separated domains, without "@", whose addresses can activate eyes
+    | with an emailed code. Users of other domains need an admin. Empty means
+    | every address, which proves less about who someone is.
+    |
+    */
+
+    'periocular_email_domains' => array_values(array_filter(array_map('trim', explode(',', strtolower((string) env('PERIOCULAR_EMAIL_DOMAINS', '')))))),
+
+    /*
+    |--------------------------------------------------------------------------
     | Authentication Defaults
     |--------------------------------------------------------------------------
     |

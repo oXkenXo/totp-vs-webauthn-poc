@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
 use App\Models\PeriocularCredential;
+use App\Services\PeriocularApproval;
 use App\Services\UserSessions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -52,15 +53,17 @@ class PeriocularReviewController extends Controller
             return back()->withErrors(['code' => "Kode untuk {$credential->user->name} salah atau kedaluwarsa. Minta dia daftar ulang di depanmu."]);
         }
 
+        $credential->user->forceFill(['periocular_needs_admin' => false])->save();
         AuthLog::record($request, self::LOG_METHOD, 'success', $credential->user, null, 'approved');
 
         return redirect()->route('admin.periocular.index')->with('status', "Mata {$credential->user->name} disetujui.");
     }
 
     /** Rejects a pending enrollment, or withdraws an approved one. */
-    public function destroy(Request $request, PeriocularCredential $credential, UserSessions $sessions): RedirectResponse
+    public function destroy(Request $request, PeriocularCredential $credential, UserSessions $sessions, PeriocularApproval $approval): RedirectResponse
     {
         $credential->delete();
+        $approval->requireAdmin($credential->user);
 
         // Whoever used the eyes withdrawn here may still be logged in. A rejected scan never logged anyone in.
         if ($credential->isApproved()) {

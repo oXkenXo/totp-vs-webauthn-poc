@@ -18,13 +18,20 @@
         </p>
 
         <p class="mb-4 rounded border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-700">
-            Daftarlah <strong>di depan admin</strong> dan bawa kartu mahasiswa. Setelah pemindaian muncul kode untuk admin;
-            login mata aktif setelah disetujui.
+            @if ($isActiveAtOnce)
+                Emailmu sudah terbukti. Setelah pemindaian berhasil, login mata <strong>langsung aktif</strong>.
+            @elseif ($isEmailConfirmed)
+                Emailmu sudah terbukti, tapi pendaftaran akun ini <strong>perlu diperiksa admin</strong>. Setelah pemindaian muncul kode
+                untuk ditunjukkan ke admin.
+            @else
+                Daftarlah <strong>di depan admin</strong> dan bawa kartu mahasiswa. Setelah pemindaian muncul kode untuk admin;
+                login mata aktif setelah disetujui.
+            @endif
         </p>
 
         @if ($credential)
             <p class="mb-4 rounded border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
-                Kamu sudah terdaftar ({{ $credential->conditionsDescription() }}). Mendaftar lagi akan menggantikan data lama dan perlu disetujui admin lagi.
+                Kamu sudah terdaftar ({{ $credential->conditionsDescription() }}). Mendaftar lagi akan menggantikan data lama.
             </p>
         @endif
 
@@ -56,8 +63,8 @@
             <label class="flex items-start gap-2 text-sm text-gray-600 sm:col-span-3">
                 <input id="remember" name="remember" type="checkbox" class="mt-0.5 rounded border-gray-300">
                 <span>
-                    Percayai perangkat ini: login mata tanpa password selama {{ \App\Services\PeriocularDevice::TRUST_DAYS }} hari.
-                    <strong>Centang hanya di perangkat milikmu sendiri. Tanpa centang, password diminta setiap login mata.</strong>
+                    Percayai perangkat ini: login cukup mata dan PIN selama {{ \App\Services\PeriocularDevice::TRUST_DAYS }} hari.
+                    <strong>Centang hanya di perangkat milikmu sendiri. Tanpa centang, {{ \App\Services\PeriocularEmailCode::canSendEmail() ? 'kode email' : 'password' }} diminta setiap login mata.</strong>
                 </span>
             </label>
         </form>

@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\AuthLog;
 use App\Models\PeriocularCredential;
 use App\Services\EcdsaVerifier;
+use App\Services\PeriocularApproval;
 use App\Services\PeriocularChallenge;
 use App\Services\PeriocularDevice;
+use App\Services\PeriocularEmailCode;
 use App\Services\PeriocularFailure;
 use App\Services\PeriocularMatcher;
 use App\Services\PeriocularTemplates;
@@ -35,10 +37,21 @@ class PeriocularRegisterController extends Controller
     /** Held while comparing with and storing enrollments. */
     public const LOCK = 'periocular-enrollment';
 
-    public function show(Request $request): View
+    public function show(Request $request, PeriocularEmailCode $emailCode): View
     {
+        $user = $request->user();
+        $canUseEmail = $emailCode->canEnroll($user);
+        $isEmailConfirmed = $canUseEmail && $emailCode->isConfirmed($request, $user, PeriocularEmailCode::ENROLL);
+
+        // Someone who cannot get the email can still enroll in front of an admin.
+        if ($canUseEmail && ! $isEmailConfirmed && ! $request->boolean('lewat_admin')) {
+            return view('periocular.email-code', ['isPending' => $emailCode->isPending($request, $user, PeriocularEmailCode::ENROLL)]);
+        }
+
         return view('periocular.register', [
-            'credential' => $request->user()->periocularCredential,
+            'credential' => $user->periocularCredential,
+            'isEmailConfirmed' => $isEmailConfirmed,
+            'isActiveAtOnce' => $isEmailConfirmed && ! $user->periocular_needs_admin,
         ]);
     }
 
@@ -49,7 +62,7 @@ class PeriocularRegisterController extends Controller
         ]);
     }
 
-    public function store(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices, PeriocularMatcher $matcher, UserSessions $sessions): JsonResponse
+    public function store(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices, PeriocularMatcher $matcher, UserSessions $sessions, PeriocularApproval $approval, PeriocularEmailCode $emailCode): JsonResponse
     {
         $validated = $request->validate([
             'public_key' => ['required', 'string', 'regex:/^04[0-9a-f]{128}$/'],
@@ -105,7 +118,7 @@ class PeriocularRegisterController extends Controller
         }
 
         // One at a time, so the same face cannot be enrolled for two accounts at the same moment.
-        $refused = Cache::lock(self::LOCK, 60)->block(30, function () use ($request, $matcher, $validated, $user): ?JsonResponse {
+        $refused = Cache::lock(self::LOCK, 60)->block(30, function () use ($request, $matcher, $validated, $user, $approval): ?JsonResponse {
             $match = $matcher->findOtherAccount($validated['projections'], $user);
 
             if ($match !== null) {
@@ -117,8 +130,7 @@ class PeriocularRegisterController extends Controller
                 'helper_data' => $validated['helper_data'],
                 'model_version' => $validated['model_version'],
                 'last_used_at' => null,
-                'similar_user_id' => $matcher->findSimilarAccount($validated['projections'], $user)?->user_id,
-                ...PeriocularCredential::awaitingApproval(),
+                ...$approval->attributes($request, $user, $matcher->findSimilarAccount($validated['projections'], $user)),
             ]);
 
             return null;
@@ -132,11 +144,17 @@ class PeriocularRegisterController extends Controller
         $labels = implode('+', array_column($helper['templates'], 'label'));
         AuthLog::record($request, 'periocular-register', 'success', $user, null, Str::limit(PeriocularFailure::withRetries('templates:'.$labels, $validated), 64, ''));
 
-        $response = response()->json(['message' => 'Biometrik periokular berhasil didaftarkan.'], 201);
+        $emailCode->forget($request);
+        $credential = $user->load('periocularCredential')->periocularCredential;
+
+        if (! $credential->isApproved()) {
+            defer(fn () => $approval->notifyAdmins($user, $approval->reason($credential)));
+        }
+
+        $response = response()->json(['message' => 'Biometrik periokular berhasil didaftarkan.', 'active' => $credential->isApproved()], 201);
 
         if ($request->boolean('trust_device')) {
-            // The relation may still hold the previous enrollment.
-            $response->withCookie($devices->cookie($user->load('periocularCredential')));
+            $response->withCookie($devices->cookie($user));
         }
 
         return $response;
@@ -147,6 +165,11 @@ class PeriocularRegisterController extends Controller
     {
         AuthLog::record($request, $method, 'failed', $request->user(), null, 'duplicate_face')
             ->update(['matched_user_id' => $match->user_id]);
+
+        $approval = app(PeriocularApproval::class);
+        $approval->requireAdmin($request->user());
+        // After the response, because the caller still holds the lock. "Always": the response is an error.
+        defer(fn () => $approval->notifyAdmins($request->user(), 'matanya ditolak karena sudah terdaftar di akun lain.'), always: true);
 
         return response()->json(['message' => 'Muka ini sudah terdaftar di akun lain. Hubungi admin.', 'duplicate_face' => true], 422);
     }

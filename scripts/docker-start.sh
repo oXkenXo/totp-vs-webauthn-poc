@@ -27,6 +27,11 @@ case "$APP_KEY" in
     *) export APP_KEY="base64:$APP_KEY" ;;
 esac
 
+# Email works once the host supplies the sender's MAIL_USERNAME and MAIL_PASSWORD.
+if [ -n "$MAIL_USERNAME" ] && [ -n "$MAIL_PASSWORD" ]; then
+    export MAIL_MAILER="${MAIL_MAILER:-smtp}"
+fi
+
 php artisan config:cache
 php artisan migrate --force
 

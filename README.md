@@ -109,16 +109,24 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   tanda tangan (`App\Services\EcdsaVerifier`). Gambar mata, PIN, dan kunci privat tidak pernah dikirim; ciri mata hanya
   dikirim saat mendaftar atau menambah rekaman (lihat atas) dan tidak disimpan.
 - **Data bantu tidak diberikan ke orang yang cuma tahu email.** Data itu bisa dipakai menebak mata tanpa batas di
-  luar website, jadi `/periokular/login/options` meminta password akun, kecuali dari perangkat tepercaya
+  luar website, jadi `/periokular/login/options` meminta kode yang dikirim ke email akun (password hanya kalau pengirim
+  email belum diatur), kecuali dari perangkat tepercaya
   (`App\Services\PeriocularDevice`: cookie terenkripsi 90 hari per akun, batal kalau daftar ulang). Sesi yang sudah masuk
   pun hanya mendapatnya dari perangkat tepercaya atau dalam 15 menit setelah password atau mata dicek.
 - **Rekaman tambahan harus mata pemilik**: server menolak rekaman, termasuk yang otomatis, yang tidak membuka data akun itu. Kunci pendaftaran
   tidak lagi disimpan di browser.
 - **Keluar dari semua perangkat lain** (`App\Services\UserSessions`): tombol di Keamanan Akun, juga otomatis saat mata
   didaftarkan ulang atau dicabut admin. Butuh `SESSION_DRIVER=database`.
-- **Pendaftaran mata disetujui admin** (`/admin/periokular`): server tidak bisa tahu mata siapa yang didaftarkan,
-  jadi admin melihat pemindaiannya, mencocokkan kartu mahasiswa, lalu mengisi kode 6 angka yang muncul di layar
-  pendaftar (berlaku 15 menit). Daftar ulang perlu disetujui lagi, dan admin tidak bisa menyetujui akunnya sendiri.
+- **Mata aktif setelah email dibuktikan** (`App\Services\PeriocularEmailCode`): server tidak bisa tahu mata siapa yang
+  didaftarkan, jadi setiap mendaftar atau mengganti mata, pemilik akun mengetik kode 6 angka yang dikirim ke emailnya
+  (berlaku 10 menit, 5 kali tebak, 10 email per hari; untuk login 20). Password yang dicuri saja tidak cukup untuk memasang mata orang lain.
+  `PERIOCULAR_EMAIL_DOMAINS` membatasinya ke email kampus; kalau kosong, semua email boleh, dan itu hanya membuktikan
+  emailnya bisa dibuka, bukan siapa orangnya.
+- **Admin hanya memeriksa yang meragukan** (`App\Services\PeriocularApproval`, `/admin/periokular`): mata yang mirip akun lain,
+  akun yang pernah ditolak (supaya tidak bisa dicoba terus di cahaya lain sampai lolos), dan yang emailnya tidak bisa
+  dibuktikan. Admin diberi tahu lewat email, mencocokkan kartu mahasiswa, lalu mengisi kode 6 angka yang muncul di layar
+  pendaftar (berlaku 15 menit, atau 7 hari kalau emailnya sudah terbukti). Admin tidak bisa menyetujui akunnya sendiri.
+  Selama pengirim email belum diatur, semua pendaftaran lewat admin.
   Admin ditentukan lewat `ADMIN_EMAILS` (pisahkan dengan koma); **buat akunnya dulu**, baru tulis emailnya: email tidak
   diverifikasi, jadi email admin ditolak di halaman daftar. Pendaftaran dari sebelum
   aturan ini tidak pernah dibandingkan dengan akun lain, jadi persetujuannya dicabut dan pemiliknya harus daftar ulang.
@@ -159,13 +167,16 @@ dan cek 3D hanya menangkap gambar datar, bukan video wajah asli yang menoleh; pe
 
 ### Gratis tanpa server sendiri: Vercel + Neon
 
-`Dockerfile` dan `vercel.json` sudah mengisi semua pengaturan di atas. Yang perlu diisi hanya `APP_KEY` dan `DB_URL`.
+`Dockerfile` dan `vercel.json` sudah mengisi semua pengaturan di atas. Yang wajib diisi hanya `APP_KEY` dan `DB_URL`.
 
 1. Buat database di [Neon](https://neon.com) (region Singapore), lalu salin *connection string*-nya. Matikan
    *connection pooling* supaya alamatnya tidak memuat `-pooler`.
 2. Di [Vercel](https://vercel.com/new): impor repo ini dan isi *Environment Variables*: `DB_URL` dengan alamat tadi dan
    `APP_KEY` dengan hasil `php artisan key:generate --show`.
-3. Kalau berkas deploy belum ada di `main`, ganti *Production Branch* di pengaturan proyek, lalu deploy ulang.
+3. Supaya kode email terkirim, isi `MAIL_USERNAME` (alamat Gmail pengirim) dan `MAIL_PASSWORD`
+   ([sandi aplikasi](https://support.google.com/accounts/answer/185833) tanpa spasi, bukan password Gmail). Penyedia lain:
+   ganti juga `MAIL_HOST` dan `MAIL_PORT`.
+4. Kalau berkas deploy belum ada di `main`, ganti *Production Branch* di pengaturan proyek, lalu deploy ulang.
    Migrasi dijalankan otomatis setiap kali server menyala.
 
 Passkey dan data mata di perangkat terikat ke domain produksi, jadi jangan menggantinya setelah peserta mendaftar.

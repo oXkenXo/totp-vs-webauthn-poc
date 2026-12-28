@@ -1,5 +1,5 @@
-// JSON calls to the Laravel endpoints: challenges, helper data, public keys and signatures, plus the
-// account password on a device that is not trusted yet. At enrollment and with every added recording also
+// JSON calls to the Laravel endpoints: challenges, helper data, public keys and signatures, plus an
+// emailed code (or the account password) on a device that is not trusted yet. At enrollment and with every added recording also
 // the eyes' projections, which the server compares with other accounts and discards. Never images, the PIN or the private key.
 
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]').content;
@@ -37,7 +37,7 @@ export async function postJson(url, body = {}) {
         }
 
         error.duplicateFace = data.duplicate_face === true;
-        error.passwordRequired = data.password_required === true;
+        error.proofRequired = data.proof_required === true;
         throw error;
     }
 

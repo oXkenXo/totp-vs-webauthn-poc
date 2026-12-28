@@ -80,6 +80,7 @@ class User extends Authenticatable implements WebAuthnAuthenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'totp_enabled' => 'boolean',
+            'periocular_needs_admin' => 'boolean',
             'totp_secret' => 'encrypted',
             'totp_last_timestep' => 'integer',
         ];

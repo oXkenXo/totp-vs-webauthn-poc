@@ -10,6 +10,7 @@ use App\Services\EcdsaVerifier;
 use App\Services\LoginLockout;
 use App\Services\PeriocularChallenge;
 use App\Services\PeriocularDevice;
+use App\Services\PeriocularEmailCode;
 use App\Services\PeriocularFailure;
 use App\Services\PeriocularTestSession;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +21,8 @@ use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
- * Login with the periocular authenticator: passwordless on a trusted device, with the password elsewhere.
+ * Login with the periocular authenticator, without a password. A device that is not trusted yet also needs a
+ * code sent by email, or the password on a site that cannot send email.
  *
  * The server hands out a challenge plus the user's helper data. Helper data can be used to test
  * guessed eyes offline, so it never goes to someone who only knows the email. The browser re-derives
@@ -37,40 +39,31 @@ class PeriocularLoginController extends Controller
 
         return view('periocular.login', [
             'email' => $devices->rememberedEmail($request),
+            'usesEmailCode' => PeriocularEmailCode::canSendEmail(),
             'askScenario' => $testSession->isActive($request),
         ]);
     }
 
-    public function options(Request $request, PeriocularChallenge $challenges, PeriocularDevice $devices, LoginLockout $lockout): JsonResponse
+    public function options(Request $request, PeriocularChallenge $challenges, PeriocularDevice $devices, LoginLockout $lockout, PeriocularEmailCode $emailCode): JsonResponse
     {
         $validated = $request->validate([
             'email' => ['required', 'email', 'max:255'],
             'password' => ['nullable', 'string'],
-        ]);
+            'code' => ['nullable', 'digits:6'],
+            'resend' => ['nullable', 'boolean'],
+        ], ['code' => 'Isi 6 angka dari email.']);
 
         $email = $validated['email'];
         $user = User::findByEmail($email);
 
         if ($devices->trustedId($request, $user) === null) {
-            // The same answer whether or not the account exists or has biometrics.
-            if (empty($validated['password'])) {
-                return response()->json([
-                    'message' => 'Perangkat ini belum dikenal. Isi password akun, lalu tekan Masuk lagi.',
-                    'password_required' => true,
-                ], 422);
+            $refused = PeriocularEmailCode::canSendEmail()
+                ? $this->checkEmailCode($request, $user, $validated, $emailCode)
+                : $this->checkPassword($request, $user, $validated, $lockout);
+
+            if ($refused !== null) {
+                return $refused;
             }
-
-            if (! $lockout->begin($request, LoginLockout::PASSWORD, $email, $user)) {
-                return response()->json(['message' => $lockout->message($request, LoginLockout::PASSWORD, $email, $user)], 429);
-            }
-
-            if (! User::passwordMatches($user, $validated['password'])) {
-                AuthLog::record($request, 'periocular', 'failed', $user, null, 'bad_password');
-
-                return response()->json(['message' => 'Email atau password salah.', 'password_required' => true], 422);
-            }
-
-            $lockout->clear($request, LoginLockout::PASSWORD, $email, $user);
         }
 
         // Tell the user before the camera starts, not after a full scan.
@@ -192,6 +185,72 @@ class PeriocularLoginController extends Controller
         }
 
         return $response;
+    }
+
+    /**
+     * Sends a code to the account's email, or checks the one typed here. The answers are the same whether
+     * or not the account exists or has biometrics.
+     *
+     * @param  array{email: string, code?: ?string, resend?: ?bool}  $validated
+     */
+    private function checkEmailCode(Request $request, ?User $user, array $validated, PeriocularEmailCode $emailCode): ?JsonResponse
+    {
+        $isResend = $request->boolean('resend');
+
+        if (! $isResend && $user !== null && $emailCode->isConfirmed($request, $user, PeriocularEmailCode::LOGIN)) {
+            return null;
+        }
+
+        if (! $isResend && ! empty($validated['code'])) {
+            if ($user !== null && $emailCode->confirm($request, $user, PeriocularEmailCode::LOGIN, $validated['code'])) {
+                return null;
+            }
+
+            AuthLog::record($request, 'periocular', 'failed', $user, null, 'bad_email_code');
+
+            return response()->json(['message' => 'Kode salah atau sudah tidak berlaku.', 'proof_required' => true], 422);
+        }
+
+        if ($user !== null
+            && ($isResend || ! $emailCode->isPending($request, $user, PeriocularEmailCode::LOGIN))
+            && ! $emailCode->send($request, $user, PeriocularEmailCode::LOGIN)) {
+            return response()->json(['message' => 'Kode gagal dikirim. Coba lagi nanti, atau masuk dengan cara lain.'], 503);
+        }
+
+        return response()->json([
+            'message' => 'Perangkat ini belum dikenal. Ketik kode yang kami kirim ke email akun ini, lalu tekan Masuk lagi.',
+            'proof_required' => true,
+        ], 422);
+    }
+
+    /**
+     * @param  array{email: string, password?: ?string}  $validated
+     */
+    private function checkPassword(Request $request, ?User $user, array $validated, LoginLockout $lockout): ?JsonResponse
+    {
+        $email = $validated['email'];
+
+        // The same answer whether or not the account exists or has biometrics.
+        if (empty($validated['password'])) {
+            return response()->json([
+                'message' => 'Perangkat ini belum dikenal. Isi password akun, lalu tekan Masuk lagi.',
+                'proof_required' => true,
+            ], 422);
+        }
+
+        if (! $lockout->begin($request, LoginLockout::PASSWORD, $email, $user)) {
+            return response()->json(['message' => $lockout->message($request, LoginLockout::PASSWORD, $email, $user)], 429);
+        }
+
+        if (! User::passwordMatches($user, $validated['password'])) {
+            AuthLog::record($request, 'periocular', 'failed', $user, null, 'bad_password');
+
+            return response()->json(['message' => 'Email atau password salah.', 'proof_required' => true], 422);
+        }
+
+        $lockout->clear($request, LoginLockout::PASSWORD, $email, $user);
+
+        return null;
     }
 
     /**

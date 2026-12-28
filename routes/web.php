@@ -10,6 +10,7 @@ use App\Http\Controllers\Auth\ConfirmPasswordController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Periocular\PeriocularEmailCodeController;
 use App\Http\Controllers\Periocular\PeriocularLoginController;
 use App\Http\Controllers\Periocular\PeriocularRegisterController;
 use App\Http\Controllers\Periocular\PeriocularTemplateController;
@@ -69,12 +70,14 @@ Route::middleware('auth')->group(function () {
     Route::post('webauthn/register', [WebAuthnRegisterController::class, 'register'])->middleware($confirmPassword)->name('webauthn.register');
 
     Route::get('periokular/daftar', [PeriocularRegisterController::class, 'show'])->middleware($confirmPassword)->name('periocular.register');
+    Route::post('periokular/email-code', [PeriocularEmailCodeController::class, 'store'])->middleware(['throttle:10,1', $confirmPassword])->name('periocular.email-code.store');
+    Route::put('periokular/email-code', [PeriocularEmailCodeController::class, 'update'])->middleware(['throttle:10,1', $confirmPassword])->name('periocular.email-code.update');
     Route::post('periokular/register/options', [PeriocularRegisterController::class, 'options'])->middleware('throttle:periocular')->middleware($confirmPassword)->name('periocular.register.options');
     Route::post('periokular/register', [PeriocularRegisterController::class, 'store'])->middleware('throttle:periocular')->name('periocular.register.store');
     Route::post('periokular/register/failure', [PeriocularRegisterController::class, 'failure'])->middleware('throttle:periocular')->name('periocular.register.failure');
     Route::delete('periokular', [PeriocularRegisterController::class, 'destroy'])->middleware($confirmPassword)->name('periocular.destroy');
 
-    // Admins watch the scan and approve it, because the server cannot see whose eyes were enrolled.
+    // Admins approve the enrollments that an email code cannot settle; see PeriocularApproval.
     Route::middleware(['can:review-periocular', $confirmPassword])->prefix('admin/periokular')->name('admin.periocular.')->group(function () {
         Route::get('/', [PeriocularReviewController::class, 'index'])->name('index');
         Route::post('link-uji', [PeriocularTestLinkController::class, 'store'])->name('test-link.store');

@@ -5,9 +5,9 @@
 
     <h1 class="mb-2 text-lg font-semibold text-brand-700">Persetujuan Pendaftaran Mata</h1>
     <div class="mb-6 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <strong>Setujui hanya kalau kamu melihat sendiri orangnya memindai mata.</strong>
-        Cocokkan wajahnya dengan kartu mahasiswa dan data di bawah, lalu isi kode yang muncul di layarnya.
-        Kode berlaku {{ \App\Models\PeriocularCredential::APPROVAL_CODE_MINUTES }} menit setelah pemindaian.
+        Mata aktif sendiri kalau emailnya dibuktikan dengan kode. Yang muncul di sini hanya yang perlu kamu periksa.
+        <strong>Cocokkan wajah orangnya dengan kartu mahasiswa dan data di bawah</strong>, lalu isi kode yang muncul di layarnya.
+        Kalau emailnya belum terbukti, setujui hanya kalau kamu melihat sendiri dia memindai mata.
     </div>
 
     @if ($errors->any())
@@ -25,6 +25,7 @@
                         <p class="font-semibold">{{ $credential->user->name }}</p>
                         <p class="text-gray-600">NIM {{ $credential->user->nim }} &middot; {{ $credential->user->kelas }} &middot; {{ $credential->user->prodi }}</p>
                         <p class="text-gray-400">{{ $credential->user->email }} &middot; dipindai {{ $credential->updated_at->locale('id')->diffForHumans() }}</p>
+                        <p class="mt-1 text-gray-600">{{ $credential->email_confirmed_at ? 'Email sudah terbukti' : 'Email belum terbukti' }}</p>
                         @if ($credential->similarUser)
                             <p class="mt-2 rounded border border-red-300 bg-red-50 px-3 py-2 text-red-800">
                                 <strong>Matanya mirip akun {{ $credential->similarUser->name }} (NIM {{ $credential->similarUser->nim }}).</strong>
@@ -79,7 +80,7 @@
                 <div class="flex items-center justify-between gap-4 border-t py-2 text-sm">
                     <span>
                         {{ $credential->user->name }} (NIM {{ $credential->user->nim }})
-                        <span class="text-gray-400">&middot; {{ $credential->approver ? 'oleh '.$credential->approver->name : 'oleh admin yang akunnya sudah dihapus' }}</span>
+                        <span class="text-gray-400">&middot; {{ match (true) { $credential->approver !== null => 'oleh '.$credential->approver->name, $credential->email_confirmed_at !== null => 'otomatis lewat kode email', default => 'oleh admin yang akunnya sudah dihapus' } }}</span>
                     </span>
                     <form method="POST" action="{{ route('admin.periocular.destroy', $credential) }}" onsubmit="return confirm('Cabut persetujuan dan hapus data matanya?')">
                         @csrf @method('DELETE')

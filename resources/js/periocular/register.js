@@ -129,7 +129,7 @@ form.addEventListener('submit', async (event) => {
         const signature = signMessage(buildMessage('register', challenge), keys.privateKey);
 
         setStatus('Memeriksa apakah muka ini sudah terdaftar di akun lain...');
-        await postJson(root.dataset.storeUrl, {
+        const { active } = await postJson(root.dataset.storeUrl, {
             public_key: keys.publicKeyHex,
             signature,
             model_version: extractor.version,
@@ -140,7 +140,7 @@ form.addEventListener('submit', async (event) => {
         });
 
         playChime('success');
-        setStatus('Mata terekam! Tunjukkan kode di halaman berikutnya ke admin.', 'ok');
+        setStatus(active ? 'Mata terdaftar! Login mata sudah aktif.' : 'Mata terekam! Tunjukkan kode di halaman berikutnya ke admin.', 'ok');
         form.pin.value = '';
         form.pin_confirmation.value = '';
         setTimeout(() => (window.location.href = root.dataset.doneUrl), 1500);

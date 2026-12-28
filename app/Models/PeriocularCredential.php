@@ -12,6 +12,9 @@ class PeriocularCredential extends Model
     /** How long after the scan an admin can still approve it. */
     public const APPROVAL_CODE_MINUTES = 15;
 
+    /** The same when the email was confirmed: the admin then only settles a doubt, and need not be there. */
+    public const CONFIRMED_APPROVAL_CODE_DAYS = 7;
+
     protected $fillable = [
         'user_id',
         'public_key',
@@ -23,6 +26,7 @@ class PeriocularCredential extends Model
         'approved_at',
         'approved_by',
         'similar_user_id',
+        'email_confirmed_at',
     ];
 
     /** Raised to end the trust of every device that holds an older one; see PeriocularDevice. */
@@ -60,17 +64,36 @@ class PeriocularCredential extends Model
     }
 
     /**
-     * Attributes of a new or replaced enrollment: it waits for an admin again.
+     * Attributes of a new or replaced enrollment that waits for an admin (again).
      *
      * @return array<string, mixed>
      */
-    public static function awaitingApproval(): array
+    public static function awaitingApproval(bool $isEmailConfirmed = false): array
     {
         return [
             'approval_code' => str_pad((string) random_int(0, 999_999), 6, '0', STR_PAD_LEFT),
-            'approval_code_expires_at' => now()->addMinutes(self::APPROVAL_CODE_MINUTES),
+            'approval_code_expires_at' => $isEmailConfirmed
+                ? now()->addDays(self::CONFIRMED_APPROVAL_CODE_DAYS)
+                : now()->addMinutes(self::APPROVAL_CODE_MINUTES),
             'approved_at' => null,
             'approved_by' => null,
+            'email_confirmed_at' => $isEmailConfirmed ? now() : null,
+        ];
+    }
+
+    /**
+     * Attributes of a new or replaced enrollment that can be used at once, without an admin.
+     *
+     * @return array<string, mixed>
+     */
+    public static function approvedByEmail(): array
+    {
+        return [
+            'approval_code' => null,
+            'approval_code_expires_at' => null,
+            'approved_at' => now(),
+            'approved_by' => null,
+            'email_confirmed_at' => now(),
         ];
     }
 
@@ -101,6 +124,7 @@ class PeriocularCredential extends Model
             'last_used_at' => 'datetime',
             'approval_code_expires_at' => 'datetime',
             'approved_at' => 'datetime',
+            'email_confirmed_at' => 'datetime',
             'device_version' => 'integer',
         ];
     }

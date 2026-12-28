@@ -14,7 +14,11 @@ const root = document.getElementById('periocular-session');
 const form = document.getElementById('periocular-form');
 const statusEl = document.getElementById('periocular-status');
 const button = document.getElementById('periocular-start');
-const camera = new EyeCamera(document.getElementById('periocular-video'), document.getElementById('periocular-overlay'));
+const camera = new EyeCamera(
+    document.getElementById('periocular-video'),
+    document.getElementById('periocular-overlay'),
+    document.getElementById('periocular-warning'),
+);
 const STATUS_TONES = {
     info: 'border-gray-200 bg-gray-50 text-gray-800',
     active: 'border-blue-200 bg-blue-50 text-blue-900',
@@ -127,7 +131,10 @@ form.addEventListener('submit', async (event) => {
         setTimeout(() => (window.location.href = root.dataset.doneUrl), 2500);
     } catch (error) {
         console.error(error);
-        setStatus(error instanceof PeriocularError || error.duplicateFace ? error.message : `Gagal: ${error.message}`, 'error');
+        setStatus(
+            error instanceof PeriocularError ? camera.explain(error) : error.duplicateFace ? error.message : `Gagal: ${error.message}`,
+            'error',
+        );
         button.disabled = false;
     } finally {
         camera.stop();

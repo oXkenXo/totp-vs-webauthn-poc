@@ -33,7 +33,12 @@
                                 <span class="ml-1 text-xs text-gray-500">BER {{ number_format($log->ber * 100, 1) }}% ({{ $log->bit_errors }}/{{ $log->code_length }})</span>
                             @endif
                         </td>
-                        <td class="py-2 pr-4 text-gray-600">{{ $log->duration_ms ? $log->duration_ms.' ms' : '-' }}</td>
+                        <td class="py-2 pr-4 text-gray-600">
+                            {{ ($log->total_ms ?? $log->duration_ms) ? ($log->total_ms ?? $log->duration_ms).' ms' : '-' }}
+                            @if ($log->total_ms && $log->duration_ms && $log->total_ms !== $log->duration_ms)
+                                <span class="block text-xs text-gray-400">pindai {{ $log->duration_ms }} ms</span>
+                            @endif
+                        </td>
                         <td class="py-2 pr-4 text-gray-400">{{ $log->ip_address }}</td>
                     </tr>
                 @endforeach

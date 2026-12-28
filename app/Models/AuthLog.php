@@ -17,6 +17,7 @@ class AuthLog extends Model
         'detail',
         'scenario',
         'duration_ms',
+        'total_ms',
         'bit_errors',
         'code_length',
         'ber',
@@ -36,6 +37,10 @@ class AuthLog extends Model
         return $this->belongsTo(User::class, 'matched_user_id');
     }
 
+    /**
+     * @param  ?int  $durationMs  For the eyes only the scan, for the other methods the whole login.
+     * @param  ?int  $totalMs  From opening the login page until the result, when that is not $durationMs.
+     */
     public static function record(
         Request $request,
         string $method,
@@ -46,6 +51,7 @@ class AuthLog extends Model
         ?int $bitErrors = null,
         ?int $codeLength = null,
         ?string $scenario = null,
+        ?int $totalMs = null,
     ): self {
         $hasBer = $bitErrors !== null && $codeLength !== null && $codeLength > 0 && $bitErrors <= $codeLength;
 
@@ -57,6 +63,7 @@ class AuthLog extends Model
             'detail' => $detail,
             'scenario' => $scenario,
             'duration_ms' => $durationMs,
+            'total_ms' => $totalMs ?? $durationMs,
             'bit_errors' => $hasBer ? $bitErrors : null,
             'code_length' => $hasBer ? $codeLength : null,
             'ber' => $hasBer ? round($bitErrors / $codeLength, 6) : null,

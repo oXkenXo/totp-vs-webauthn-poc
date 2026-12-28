@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Mail\PeriocularEmailCodeMail;
 use App\Mail\PeriocularNeedsAdminMail;
+use App\Models\AuthLog;
 use App\Models\PeriocularCredential;
 use App\Models\User;
 use App\Services\EcdsaVerifier;
@@ -146,7 +147,7 @@ class PeriocularEmailCodeTest extends TestCase
             ->assertSee('Kode gagal dikirim')
             ->assertDontSee('Kode dari email')
             ->assertSee('Daftar di depan admin');
-        $this->get('/periokular/daftar?lewat_admin=1')->assertOk()->assertSee('di depan admin')->assertSee('id="pin"', false);
+        $this->get('/periokular/daftar?tanpa_email=1')->assertOk()->assertSee('di depan admin')->assertSee('id="pin"', false);
     }
 
     public function test_only_listed_domains_can_activate_eyes_with_a_code(): void
@@ -303,6 +304,76 @@ class PeriocularEmailCodeTest extends TestCase
         $this->postJson('/periokular/login/options', ['email' => $user->email])
             ->assertServiceUnavailable()
             ->assertExactJson(['message' => 'Kode gagal dikirim. Coba lagi nanti, atau masuk dengan cara lain.']);
+    }
+
+    public function test_the_code_replaces_the_password_when_enrolling(): void
+    {
+        $user = User::factory()->create();
+        $this->withSession(['auth.password_confirmed_at' => 0]);
+
+        $this->actingAs($user)->get('/periokular/daftar')->assertOk()->assertSee('Kirim kode');
+        $this->postJson('/periokular/register/options')->assertStatus(423);
+        $this->confirmEmail($user);
+        $this->get('/periokular/daftar')->assertOk()->assertSee('id="pin"', false);
+        $this->enroll($user, 'alice')->assertCreated()->assertJsonPath('active', true);
+
+        // The way without the email, and removing the eyes, still ask for it.
+        $this->postJson('/periokular/register/options')->assertStatus(423);
+        $this->get('/periokular/daftar?tanpa_email=1')->assertRedirect(route('password.confirm'));
+        $this->delete('/periokular')->assertRedirect(route('password.confirm'));
+    }
+
+    public function test_the_code_replaces_the_password_when_adding_a_recording(): void
+    {
+        $user = $this->userWithActiveEyes();
+        $this->withSession(['auth.password_confirmed_at' => 0]);
+
+        $this->actingAs($user)->get('/periokular/tambah')->assertOk()->assertSee('Kirim kode')->assertSee('Pakai password')->assertDontSee('id="pin"', false);
+        $this->postJson('/periokular/templates/options')->assertStatus(423)->assertJsonMissingPath('helper_data');
+        $this->get('/periokular/tambah?tanpa_email=1')->assertRedirect(route('password.confirm'));
+
+        $this->post('/periokular/email-code', ['extra_recording' => 1])->assertRedirect('/periokular/tambah');
+        $code = $this->lastCode();
+        $this->put('/periokular/email-code', ['code' => $this->otherThan($code), 'extra_recording' => 1])
+            ->assertRedirect('/periokular/tambah')->assertSessionHasErrors('code');
+        $this->put('/periokular/email-code', ['code' => $code, 'extra_recording' => 1])->assertRedirect('/periokular/tambah')->assertSessionHasNoErrors();
+
+        $this->get('/periokular/tambah')->assertOk()->assertSee('id="pin"', false);
+        $this->postJson('/periokular/templates/options')->assertOk()->assertJsonStructure(['challenge', 'helper_data']);
+    }
+
+    /** Email, eyes and PIN are already three proofs. */
+    public function test_the_login_code_replaces_the_authenticator_code(): void
+    {
+        $user = $this->userWithActiveEyes();
+        $user->forceFill(['totp_secret' => 'JBSWY3DPEHPK3PXP', 'totp_enabled' => true])->save();
+        $this->postJson('/periokular/login/options', ['email' => $user->email]);
+        $this->postJson('/periokular/login/options', ['email' => $user->email, 'code' => $this->lastCode()])->assertOk();
+
+        $this->postJson('/periokular/login', ['signature' => str_repeat('ab', 64)])->assertOk()->assertJsonPath('logged_in', true);
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_the_total_time_starts_at_the_page_and_the_scan_time_at_the_scan(): void
+    {
+        $user = $this->userWithActiveEyes();
+        $login = ['email' => $user->email];
+        $this->get('/periokular/masuk');
+        $this->postJson('/periokular/login/options', $login);
+        $this->withSession(['auth_flow_started_at' => microtime(true) - 60]);
+        $this->postJson('/periokular/login/options', [...$login, 'code' => $this->lastCode()])->assertOk();
+        $this->withSession(['periocular_scan_started_at' => microtime(true) - 10]);
+        $this->postJson('/periokular/login', ['failure' => 'not_recognized'])->assertUnprocessable();
+
+        $failed = AuthLog::latest('id')->first();
+        $this->assertEqualsWithDelta(60_000, $failed->total_ms, 5_000);
+        $this->assertEqualsWithDelta(10_000, $failed->duration_ms, 5_000);
+
+        // The next attempt on the same page is counted from the failure.
+        $this->postJson('/periokular/login/options', $login)->assertOk();
+        $this->postJson('/periokular/login', ['signature' => str_repeat('ab', 64)])->assertOk();
+        $this->assertLessThan(5_000, AuthLog::latest('id')->first()->total_ms);
+        $this->get('/account/security')->assertSee('pindai '.$failed->duration_ms.' ms');
     }
 
     private function userWithActiveEyes(): User

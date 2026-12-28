@@ -21,7 +21,11 @@ const proofFields = document.getElementById('periocular-proof');
 const proofInput = proofFields.querySelector('[name=code], [name=password]');
 const resendButton = document.getElementById('periocular-resend');
 const otherWays = document.getElementById('periocular-other-ways');
-const camera = new EyeCamera(document.getElementById('periocular-video'), document.getElementById('periocular-overlay'));
+const camera = new EyeCamera(
+    document.getElementById('periocular-video'),
+    document.getElementById('periocular-overlay'),
+    document.getElementById('periocular-warning'),
+);
 const STATUS_TONES = {
     info: 'border-gray-200 bg-gray-50 text-gray-800',
     active: 'border-blue-200 bg-blue-50 text-blue-900',
@@ -203,7 +207,7 @@ form.addEventListener('submit', async (event) => {
             }
         }
 
-        setStatus(error instanceof PeriocularError ? error.message : `Gagal: ${error.message}`, 'error');
+        setStatus(error instanceof PeriocularError ? camera.explain(error) : `Gagal: ${error.message}`, 'error');
         otherWays.hidden = ++failures < FAILURES_BEFORE_OTHER_WAYS;
         button.disabled = false;
     } finally {

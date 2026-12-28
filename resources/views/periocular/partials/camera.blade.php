@@ -11,9 +11,13 @@
         <video id="periocular-video" class="h-full w-full object-cover" playsinline muted></video>
         <canvas id="periocular-overlay" class="pointer-events-none absolute inset-0 h-full w-full object-cover"></canvas>
     </div>
+    {{-- Light and distance advice, visible during every phase of the scan while the banner gives the instructions. --}}
+    <p id="periocular-warning" role="status" hidden
+        class="absolute inset-x-2 bottom-2 rounded-md bg-amber-300 px-3 py-2 text-center text-sm font-semibold text-amber-950 shadow sm:text-base"></p>
 </div>
 <p class="mt-2 text-xs leading-relaxed text-gray-600">
     Masukkan wajah ke dalam oval: <span class="font-medium text-green-700">hijau</span> = posisi pas &amp; merekam,
     <span class="font-medium text-red-700">merah</span> = ikuti petunjuk di atas kamera.
+    Tulisan <span class="font-medium text-amber-800">kuning</span> muncul kalau cahaya atau jarakmu perlu diperbaiki.
     Gunakan cahaya dari depan wajah dan lepas kacamata gelap.
 </p>

@@ -4,7 +4,7 @@
         <h1 class="mb-1 text-lg font-semibold text-brand-700">Buktikan emailmu</h1>
         <p class="mb-6 text-sm text-gray-600">
             Kami kirim kode 6 angka ke <strong class="break-words">{{ auth()->user()->email }}</strong>. Ini memastikan hanya pemilik akun
-            yang bisa mendaftarkan mata. Setelah itu tinggal pindai mata.
+            yang bisa {{ $isExtraRecording ? 'menambah rekaman' : 'mendaftarkan' }} mata. Setelah itu tinggal pindai mata, tanpa password.
         </p>
 
         @if ($errors->any())
@@ -16,6 +16,7 @@
         @if ($isPending)
             <form method="POST" action="{{ route('periocular.email-code.update') }}" class="space-y-4">
                 @csrf @method('PUT')
+                <input type="hidden" name="extra_recording" value="{{ (int) $isExtraRecording }}">
                 <div>
                     <label class="block text-sm font-medium" for="code">Kode dari email</label>
                     <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autofocus required
@@ -27,6 +28,7 @@
 
         <form method="POST" action="{{ route('periocular.email-code.store') }}" @class(['mt-3' => $isPending])>
             @csrf
+            <input type="hidden" name="extra_recording" value="{{ (int) $isExtraRecording }}">
             <button @class([
                 'w-full rounded py-2',
                 'text-sm text-brand-700 hover:underline' => $isPending,
@@ -36,7 +38,9 @@
 
         <p class="mt-4 border-t pt-4 text-center text-sm text-gray-500">
             Tidak bisa membuka email ini?
-            <a href="{{ route('periocular.register', ['lewat_admin' => 1]) }}" class="text-brand-700 hover:underline">Daftar di depan admin</a>
+            <a href="{{ route($isExtraRecording ? 'periocular.templates.create' : 'periocular.register', ['tanpa_email' => 1]) }}" class="text-brand-700 hover:underline">
+                {{ $isExtraRecording ? 'Pakai password' : 'Daftar di depan admin' }}
+            </a>
         </p>
     </div>
 </x-layout>

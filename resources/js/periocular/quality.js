@@ -62,6 +62,69 @@ export function placementProblem(place, guide) {
     return null;
 }
 
+/** Mean brightness of a grayscale image, from 0 (black) to 1. */
+export function meanBrightness(gray) {
+    return gray.reduce((a, b) => a + b, 0) / gray.length;
+}
+
+/**
+ * What the user should improve now, most important first, or null. Only advice: it refuses nothing.
+ * @param {{faces: number, frame: number, eyes?: ?number, imbalance?: ?number, eyeSpan?: number}} seen frame and eyes are
+ *   mean brightnesses; eyes and imbalance are null when the face is too far away to crop the eyes
+ * @param {typeof import('./config.js').PERIOCULAR_CONFIG.warning} limits
+ */
+export function captureWarning({ faces, frame, eyes = null, imbalance = null, eyeSpan = 0 }, limits) {
+    if (faces > 1) {
+        return 'Ada lebih dari satu wajah. Pastikan hanya kamu di depan kamera.';
+    }
+
+    if (faces === 0) {
+        return frame < limits.minBrightness
+            ? 'Terlalu gelap, wajah tidak terlihat. Nyalakan lampu di depanmu.'
+            : 'Wajah tidak terlihat. Masukkan wajah ke dalam oval.';
+    }
+
+    if (eyes !== null && frame - eyes > limits.backlight) {
+        return 'Cahaya datang dari belakangmu. Berbalik menghadap lampu atau jendela.';
+    }
+
+    if (eyes !== null && eyes < limits.minBrightness) {
+        return 'Cahaya kurang. Nyalakan lampu atau menghadap ke jendela.';
+    }
+
+    if (eyes !== null && eyes > limits.maxBrightness) {
+        return 'Terlalu silau. Jauhi lampu yang langsung mengenai wajah.';
+    }
+
+    if (imbalance !== null && imbalance > limits.maxLightImbalance) {
+        return 'Cahaya hanya dari satu sisi. Hadapkan wajah ke sumber cahaya.';
+    }
+
+    if (eyeSpan < limits.minEyeSpan) {
+        return 'Wajah terlalu jauh. Maju sedikit.';
+    }
+
+    return eyeSpan > limits.maxEyeSpan ? 'Wajah terlalu dekat. Mundur sedikit.' : null;
+}
+
+/** Repeats a value only after it was seen `checks` times in a row, so a message does not flicker. */
+export function steady(checks) {
+    let shown = null;
+    let candidate = null;
+    let count = 0;
+
+    return (value) => {
+        count = value === candidate ? count + 1 : 1;
+        candidate = value;
+
+        if (count >= checks) {
+            shown = value;
+        }
+
+        return shown;
+    };
+}
+
 /**
  * Keeps the `count` sharpest candidates, in their original order.
  * @param {{crop: Float32Array, sharpness: number}[]} candidates

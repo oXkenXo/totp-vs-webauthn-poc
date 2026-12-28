@@ -17,6 +17,7 @@ use App\Http\Controllers\Periocular\PeriocularTemplateController;
 use App\Http\Controllers\Periocular\PeriocularTestSessionController;
 use App\Http\Controllers\WebAuthn\WebAuthnLoginController;
 use App\Http\Controllers\WebAuthn\WebAuthnRegisterController;
+use App\Http\Middleware\ConfirmPeriocularChange;
 use Illuminate\Auth\Middleware\RequirePassword;
 use Illuminate\Support\Facades\Route;
 
@@ -46,7 +47,7 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::middleware('auth')->group(function () {
-    // Adding, replacing or removing a login method needs a recently entered password.
+    // Adding, replacing or removing a login method needs a recently entered password; new eyes an emailed code.
     $confirmPassword = RequirePassword::using(null, ConfirmPasswordController::TIMEOUT_SECONDS);
     Route::get('account/confirm-password', [ConfirmPasswordController::class, 'show'])->name('password.confirm');
     Route::post('account/confirm-password', [ConfirmPasswordController::class, 'store'])->name('password.confirm.store');
@@ -69,10 +70,10 @@ Route::middleware('auth')->group(function () {
     Route::post('webauthn/register/options', [WebAuthnRegisterController::class, 'options'])->middleware($confirmPassword)->name('webauthn.register.options');
     Route::post('webauthn/register', [WebAuthnRegisterController::class, 'register'])->middleware($confirmPassword)->name('webauthn.register');
 
-    Route::get('periokular/daftar', [PeriocularRegisterController::class, 'show'])->middleware($confirmPassword)->name('periocular.register');
-    Route::post('periokular/email-code', [PeriocularEmailCodeController::class, 'store'])->middleware(['throttle:10,1', $confirmPassword])->name('periocular.email-code.store');
-    Route::put('periokular/email-code', [PeriocularEmailCodeController::class, 'update'])->middleware(['throttle:10,1', $confirmPassword])->name('periocular.email-code.update');
-    Route::post('periokular/register/options', [PeriocularRegisterController::class, 'options'])->middleware('throttle:periocular')->middleware($confirmPassword)->name('periocular.register.options');
+    Route::get('periokular/daftar', [PeriocularRegisterController::class, 'show'])->middleware(ConfirmPeriocularChange::class)->name('periocular.register');
+    Route::post('periokular/email-code', [PeriocularEmailCodeController::class, 'store'])->middleware(['throttle:10,1', ConfirmPeriocularChange::class])->name('periocular.email-code.store');
+    Route::put('periokular/email-code', [PeriocularEmailCodeController::class, 'update'])->middleware(['throttle:10,1', ConfirmPeriocularChange::class])->name('periocular.email-code.update');
+    Route::post('periokular/register/options', [PeriocularRegisterController::class, 'options'])->middleware(['throttle:periocular', ConfirmPeriocularChange::class])->name('periocular.register.options');
     Route::post('periokular/register', [PeriocularRegisterController::class, 'store'])->middleware('throttle:periocular')->name('periocular.register.store');
     Route::post('periokular/register/failure', [PeriocularRegisterController::class, 'failure'])->middleware('throttle:periocular')->name('periocular.register.failure');
     Route::delete('periokular', [PeriocularRegisterController::class, 'destroy'])->middleware($confirmPassword)->name('periocular.destroy');
@@ -86,7 +87,7 @@ Route::middleware('auth')->group(function () {
     });
 
     // Extra templates, signed with the periocular key: recorded on purpose, or learned right after a periocular login.
-    Route::get('periokular/tambah', [PeriocularTemplateController::class, 'create'])->middleware($confirmPassword)->name('periocular.templates.create');
+    Route::get('periokular/tambah', [PeriocularTemplateController::class, 'create'])->middleware(ConfirmPeriocularChange::class)->name('periocular.templates.create');
     Route::post('periokular/templates/options', [PeriocularTemplateController::class, 'options'])->middleware('throttle:periocular')->name('periocular.templates.options');
     Route::post('periokular/templates', [PeriocularTemplateController::class, 'store'])->middleware('throttle:periocular')->name('periocular.templates.store');
 });

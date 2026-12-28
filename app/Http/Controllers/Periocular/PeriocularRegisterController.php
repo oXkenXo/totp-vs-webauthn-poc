@@ -44,8 +44,11 @@ class PeriocularRegisterController extends Controller
         $isEmailConfirmed = $canUseEmail && $emailCode->isConfirmed($request, $user, PeriocularEmailCode::ENROLL);
 
         // Someone who cannot get the email can still enroll in front of an admin.
-        if ($canUseEmail && ! $isEmailConfirmed && ! $request->boolean('lewat_admin')) {
-            return view('periocular.email-code', ['isPending' => $emailCode->isPending($request, $user, PeriocularEmailCode::ENROLL)]);
+        if ($canUseEmail && ! $isEmailConfirmed && ! $request->boolean('tanpa_email')) {
+            return view('periocular.email-code', [
+                'isPending' => $emailCode->isPending($request, $user, PeriocularEmailCode::ENROLL),
+                'isExtraRecording' => false,
+            ]);
         }
 
         return view('periocular.register', [

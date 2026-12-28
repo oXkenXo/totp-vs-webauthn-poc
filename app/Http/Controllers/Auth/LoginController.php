@@ -83,8 +83,11 @@ class LoginController extends Controller
             return redirect()->route('login');
         }
 
+        // After the eyes, not after the password: must not count as a password login in the comparison.
+        $method = Session::has('totp_pending_trust_device') ? 'periocular-totp' : 'totp';
+
         if (! $lockout->begin($request, LoginLockout::TOTP, $user->email, $user)) {
-            AuthLog::record($request, 'totp', 'failed', $user, null, 'locked');
+            AuthLog::record($request, $method, 'failed', $user, null, 'locked');
 
             return back()->withErrors(['code' => $lockout->message($request, LoginLockout::TOTP, $user->email, $user)]);
         }
@@ -92,7 +95,7 @@ class LoginController extends Controller
         $timestep = $totp->verifyNewer($user->totp_secret, $request->string('code')->toString(), $user->totp_last_timestep);
 
         if ($timestep === null) {
-            AuthLog::record($request, 'totp', 'failed', $user);
+            AuthLog::record($request, $method, 'failed', $user);
 
             return back()->withErrors(['code' => 'Kode TOTP salah, kedaluwarsa, atau sudah pernah dipakai.']);
         }
@@ -106,7 +109,7 @@ class LoginController extends Controller
         $request->session()->regenerate();
         $request->session()->passwordConfirmed();
 
-        AuthLog::record($request, 'totp', 'success', $user, $this->elapsedMs());
+        AuthLog::record($request, $method, 'success', $user, $this->elapsedMs());
 
         $response = redirect()->intended(route('dashboard'));
 

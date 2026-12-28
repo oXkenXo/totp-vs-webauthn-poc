@@ -7,7 +7,7 @@ import {
     ACTIONS, blinkThresholds, eyeSpan, flatnessResidual, isVirtualCamera, judgeMovement, movement, noseOffset, pickChallenge,
     similarity, strongestOther, toPixels, withRetries,
 } from './liveness.js';
-import { keepSharpest, lightImbalance, placementProblem, sharpness } from './quality.js';
+import { captureWarning, keepSharpest, lightImbalance, meanBrightness, placementProblem, sharpness, steady } from './quality.js';
 
 // MediaPipe face mesh indices: outer eye corners (subject's right and left eye), forehead, chin, nose tip.
 const RIGHT_EYE_OUTER = 33;
@@ -86,6 +86,18 @@ const median = (values) => {
     return sorted[Math.floor(sorted.length / 2)];
 };
 
+/** @returns {Float32Array} width*height luminance values in [0, 1] */
+function grayscale(context, width, height) {
+    const rgba = context.getImageData(0, 0, width, height).data;
+    const gray = new Float32Array(width * height);
+
+    for (let i = 0; i < gray.length; i++) {
+        gray[i] = (0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]) / 255;
+    }
+
+    return gray;
+}
+
 export class PeriocularError extends Error {
     /**
      * @param {string} reason One of the server's PeriocularFailure::REASONS:
@@ -125,10 +137,13 @@ export class EyeCamera {
     /**
      * @param {HTMLVideoElement} video
      * @param {HTMLCanvasElement} overlay Drawn on top of the video to show the crop box.
+     * @param {HTMLElement} warningBox Shows what to improve during the scan, such as too little light.
      */
-    constructor(video, overlay) {
+    constructor(video, overlay, warningBox) {
         this.video = video;
         this.overlay = overlay;
+        this.warningBox = warningBox;
+        this.warning = null;
         this.stream = null;
         this.landmarker = null;
         this.lastTimestamp = 0;
@@ -148,6 +163,11 @@ export class EyeCamera {
         this.cropCanvas.width = width;
         this.cropCanvas.height = height;
         this.cropContext = this.cropCanvas.getContext('2d', { willReadFrequently: true });
+        // The whole frame, only for its brightness.
+        this.frameCanvas = document.createElement('canvas');
+        this.frameCanvas.width = 32;
+        this.frameCanvas.height = 24;
+        this.frameContext = this.frameCanvas.getContext('2d', { willReadFrequently: true });
     }
 
     async start() {
@@ -156,6 +176,9 @@ export class EyeCamera {
         }
 
         this.interrupted = false;
+        this.warning = null;
+        this.nextCheckAt = 0;
+        this.steadyWarning = steady(PERIOCULAR_CONFIG.warning.checks);
         window.addEventListener('pagehide', this.onLeave);
         document.addEventListener('visibilitychange', this.onLeave);
 
@@ -211,6 +234,46 @@ export class EyeCamera {
         this.stream = null;
         this.video.srcObject = null;
         this.overlay.getContext('2d').clearRect(0, 0, this.overlay.width, this.overlay.height);
+        this.warningBox.hidden = true;
+    }
+
+    /** Checks light and distance now and then, and shows what to improve. Works in every phase of the scan. */
+    updateWarning(faces, landmarks, pose) {
+        const { intervalMs } = PERIOCULAR_CONFIG.warning;
+        const { maxYawDeg, maxPitchDeg } = PERIOCULAR_CONFIG.quality;
+
+        // A turned head looks smaller and catches the light on one side, which is what the movements ask for.
+        if (performance.now() < this.nextCheckAt || (pose && (Math.abs(pose.yaw) > maxYawDeg || Math.abs(pose.pitch) > maxPitchDeg))) {
+            return;
+        }
+
+        this.nextCheckAt = performance.now() + intervalMs;
+        const { width, height } = this.frameCanvas;
+        this.frameContext.drawImage(this.video, 0, 0, width, height);
+        const geometry = landmarks ? this.geometry(landmarks) : null;
+        const crop = geometry ? this.readCrop(geometry) : null;
+
+        this.warning = this.steadyWarning(captureWarning({
+            faces,
+            frame: meanBrightness(grayscale(this.frameContext, width, height)),
+            eyes: crop ? meanBrightness(crop) : null,
+            imbalance: crop ? lightImbalance(crop, this.cropCanvas.width, this.cropCanvas.height) : null,
+            eyeSpan: landmarks ? this.placement(landmarks).eyeSpan : 0,
+        }, PERIOCULAR_CONFIG.warning));
+
+        // Only on a change, because screen readers announce it.
+        if (this.warningBox.textContent !== (this.warning ?? '')) {
+            this.warningBox.textContent = this.warning ?? '';
+        }
+
+        this.warningBox.hidden = this.warning === null;
+    }
+
+    /** The message of a failed scan, plus what was wrong with the light or distance when it ended. */
+    explain(error) {
+        const mayBeTheCause = ['not_recognized', 'liveness_failed'].includes(error.reason);
+
+        return mayBeTheCause && this.warning ? `${error.message} ${this.warning}` : error.message;
     }
 
     /**
@@ -225,6 +288,7 @@ export class EyeCamera {
         const faces = result.faceLandmarks.length;
 
         if (faces !== 1) {
+            this.updateWarning(faces, null, null);
             this.drawBox(null);
             return { faces, landmarks: null, blink: 0, pose: null };
         }
@@ -235,7 +299,10 @@ export class EyeCamera {
         const blink = Math.max(scores.eyeBlinkLeft ?? 0, scores.eyeBlinkRight ?? 0);
         const landmarks = result.faceLandmarks[0];
 
-        return { faces, landmarks, blink, pose: headPose(landmarks, this.video.videoWidth, this.video.videoHeight) };
+        const pose = headPose(landmarks, this.video.videoWidth, this.video.videoHeight);
+        this.updateWarning(faces, landmarks, pose);
+
+        return { faces, landmarks, blink, pose };
     }
 
     /**
@@ -299,10 +366,11 @@ export class EyeCamera {
         const geometry = this.geometry(landmarks);
         this.drawBox(geometry);
 
-        if (!geometry) {
-            return null;
-        }
+        return geometry ? this.readCrop(geometry) : null;
+    }
 
+    /** @returns {Float32Array} */
+    readCrop(geometry) {
         const { width, height, spanFactor } = PERIOCULAR_CONFIG.crop;
         const scale = width / (spanFactor * geometry.distance);
         const ctx = this.cropContext;
@@ -314,14 +382,7 @@ export class EyeCamera {
         ctx.translate(-geometry.cx, -geometry.cy);
         ctx.drawImage(this.video, 0, 0, this.video.videoWidth, this.video.videoHeight);
 
-        const rgba = ctx.getImageData(0, 0, width, height).data;
-        const gray = new Float32Array(width * height);
-
-        for (let i = 0; i < gray.length; i++) {
-            gray[i] = (0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]) / 255;
-        }
-
-        return gray;
+        return grayscale(ctx, width, height);
     }
 
     drawBox(geometry) {
@@ -699,7 +760,7 @@ export async function captureEyeCrops(camera, count, onProgress, onHint = () => 
         } else {
             camera.guideState = 'ok';
             const crop = camera.cropPeriocular(landmarks);
-            const brightness = crop ? crop.reduce((a, b) => a + b, 0) / crop.length : null;
+            const brightness = crop ? meanBrightness(crop) : null;
             const imbalance = crop ? lightImbalance(crop, cropW, cropH) : null;
 
             if (!crop) {

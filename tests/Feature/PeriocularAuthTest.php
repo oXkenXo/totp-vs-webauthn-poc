@@ -809,7 +809,7 @@ class PeriocularAuthTest extends TestCase
 
     public function test_registration_does_not_preselect_trusting_the_device(): void
     {
-        $response = $this->actingAs(User::factory()->create())->get('/periokular/daftar?lewat_admin=1')->assertOk();
+        $response = $this->actingAs(User::factory()->create())->get('/periokular/daftar?tanpa_email=1')->assertOk();
 
         $this->assertMatchesRegularExpression('/<input id="remember"[^>]*>/', $response->getContent());
         $this->assertDoesNotMatchRegularExpression('/<input id="remember"[^>]*\bchecked\b/', $response->getContent());
@@ -988,6 +988,9 @@ class PeriocularAuthTest extends TestCase
             ->assertRedirect(route('dashboard'))
             ->getCookie($cookieName);
         $this->assertAuthenticatedAs($user);
+        // Apart from the logins with a password and an authenticator code, which this research compares with.
+        $this->assertDatabaseHas('auth_logs', ['method' => 'periocular-totp', 'status' => 'success']);
+        $this->assertDatabaseMissing('auth_logs', ['method' => 'totp']);
         $this->post('/logout');
 
         // Trusted now, so the eyes and the PIN are enough here.

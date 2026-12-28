@@ -31,9 +31,9 @@ export async function postJson(url, body = {}) {
         const firstError = data.errors ? Object.values(data.errors)[0]?.[0] : null;
         const error = new Error(firstError ?? data.message ?? `Permintaan gagal (${response.status}).`);
 
-        // The password.confirm middleware: too long since the password was last entered.
+        // Too long since the emailed code or the password was entered; the page asks for it again.
         if (response.status === 423) {
-            error.message = 'Password perlu dikonfirmasi lagi. Muat ulang halaman ini.';
+            error.message = 'Sudah terlalu lama sejak kamu membuktikan ini akunmu. Muat ulang halaman ini.';
         }
 
         error.duplicateFace = data.duplicate_face === true;

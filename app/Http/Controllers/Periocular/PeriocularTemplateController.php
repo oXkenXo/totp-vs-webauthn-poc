@@ -7,6 +7,7 @@ use App\Models\AuthLog;
 use App\Services\EcdsaVerifier;
 use App\Services\PeriocularChallenge;
 use App\Services\PeriocularDevice;
+use App\Services\PeriocularEmailCode;
 use App\Services\PeriocularMatcher;
 use App\Services\PeriocularTemplates;
 use Illuminate\Http\JsonResponse;
@@ -25,18 +26,30 @@ use Illuminate\View\View;
  */
 class PeriocularTemplateController extends Controller
 {
-    public function create(Request $request): View|RedirectResponse
+    public function create(Request $request, PeriocularDevice $devices, PeriocularEmailCode $emailCode): View|RedirectResponse
     {
-        $credential = $request->user()->periocularCredential;
+        $user = $request->user();
+        $credential = $user->periocularCredential;
 
         if ($credential === null) {
             return redirect()->route('periocular.register');
         }
 
-        return view('periocular.add-session', ['remaining' => PeriocularTemplates::remainingSessions($credential->helper_data['templates'])]);
+        $remaining = PeriocularTemplates::remainingSessions($credential->helper_data['templates']);
+
+        if ($remaining > 0
+            && ! $devices->mayFetchHelperData($request)
+            && ! $emailCode->isConfirmed($request, $user, PeriocularEmailCode::ENROLL)) {
+            return view('periocular.email-code', [
+                'isPending' => $emailCode->isPending($request, $user, PeriocularEmailCode::ENROLL),
+                'isExtraRecording' => true,
+            ]);
+        }
+
+        return view('periocular.add-session', ['remaining' => $remaining]);
     }
 
-    public function options(Request $request, PeriocularChallenge $challenges, PeriocularDevice $devices): JsonResponse
+    public function options(Request $request, PeriocularChallenge $challenges, PeriocularDevice $devices, PeriocularEmailCode $emailCode): JsonResponse
     {
         $credential = $request->user()->periocularCredential;
 
@@ -49,8 +62,8 @@ class PeriocularTemplateController extends Controller
             return response()->json(['message' => 'Metode pengenalan mata sudah diperbarui sejak kamu mendaftar. Daftarkan ulang matamu.'], 422);
         }
 
-        if (! $devices->mayFetchHelperData($request)) {
-            return response()->json(['message' => 'Konfirmasi password dulu.'], 423);
+        if (! $devices->mayFetchHelperData($request) && ! $emailCode->isConfirmed($request, $request->user(), PeriocularEmailCode::ENROLL)) {
+            return response()->json(['message' => 'Buktikan dulu ini kamu.'], 423);
         }
 
         return response()->json([

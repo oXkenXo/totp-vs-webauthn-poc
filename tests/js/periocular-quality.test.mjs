@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { keepSharpest, lightImbalance, placementProblem, sharpness } = await import('../../resources/js/periocular/quality.js');
+const { captureWarning, keepSharpest, lightImbalance, placementProblem, sharpness, steady } = await import('../../resources/js/periocular/quality.js');
 const { PERIOCULAR_CONFIG } = await import('../../resources/js/periocular/config.js');
 
 // The same 4x6 grid as the reference values printed by research/periocular_crop.py.
@@ -44,6 +44,35 @@ test('placementProblem accepts a centred face at a normal distance and explains 
     assert.match(placementProblem({ eyeSpan: 0.05, offsetX: 0, offsetY: 0 }, guide), /terlalu jauh/);
     assert.match(placementProblem({ eyeSpan: 0.4, offsetX: 0, offsetY: 0 }, guide), /terlalu dekat/);
     assert.match(placementProblem({ eyeSpan: 0.16, offsetX: 0.3, offsetY: 0 }, guide), /tengah oval/);
+});
+
+test('captureWarning names the most important thing to improve, and nothing in normal light', () => {
+    const { warning, quality } = PERIOCULAR_CONFIG;
+    const good = { faces: 1, frame: 0.45, eyes: 0.5, imbalance: 0.06, eyeSpan: 0.16 };
+    const warn = (change) => captureWarning({ ...good, ...change }, warning);
+
+    assert.equal(warn({}), null);
+    assert.match(warn({ eyes: 0.12, frame: 0.1 }), /Cahaya kurang/);
+    assert.match(warn({ eyes: 0.2, frame: 0.6 }), /dari belakangmu/);
+    assert.match(warn({ eyes: 0.9, frame: 0.7 }), /silau/);
+    assert.match(warn({ imbalance: 0.4 }), /satu sisi/);
+    assert.match(warn({ eyeSpan: 0.09 }), /terlalu jauh/);
+    assert.match(warn({ eyeSpan: 0.37 }), /terlalu dekat/);
+    assert.match(warn({ eyes: null, imbalance: null, eyeSpan: 0.03 }), /terlalu jauh/);
+    assert.match(captureWarning({ faces: 0, frame: 0.03 }, warning), /Terlalu gelap/);
+    assert.match(captureWarning({ faces: 0, frame: 0.5 }, warning), /tidak terlihat/);
+    assert.match(captureWarning({ faces: 2, frame: 0.5 }, warning), /lebih dari satu/);
+
+    // The advice has to come before the scan refuses frames.
+    assert.ok(warning.minBrightness > quality.minBrightness && warning.maxBrightness < quality.maxBrightness);
+    assert.ok(warning.maxLightImbalance < quality.maxLightImbalance);
+    assert.ok(warning.minEyeSpan > quality.guide.minEyeSpan && warning.maxEyeSpan < quality.guide.maxEyeSpan);
+});
+
+test('a warning appears and disappears only after agreeing checks', () => {
+    const show = steady(2);
+
+    assert.deepEqual(['dark', null, 'dark', 'dark', null, 'dark', null, null].map(show), [null, null, null, 'dark', 'dark', 'dark', 'dark', null]);
 });
 
 test('keepSharpest keeps the requested number of sharpest frames in their original order', () => {

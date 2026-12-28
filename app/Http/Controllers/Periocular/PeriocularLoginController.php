@@ -94,7 +94,7 @@ class PeriocularLoginController extends Controller
             return response()->json(['message' => $lockout->message($request, LoginLockout::SCAN, $email, $user)], 429);
         }
 
-        Session::put('auth_flow_started_at', microtime(true));
+        Session::put('periocular_scan_started_at', microtime(true));
 
         return response()->json([
             'challenge' => $challenges->issue($request, PeriocularChallenge::PURPOSE_LOGIN, $user->id),
@@ -103,7 +103,7 @@ class PeriocularLoginController extends Controller
         ]);
     }
 
-    public function login(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices, LoginLockout $lockout, PeriocularTestSession $testSession): JsonResponse
+    public function login(Request $request, PeriocularChallenge $challenges, EcdsaVerifier $verifier, PeriocularDevice $devices, LoginLockout $lockout, PeriocularTestSession $testSession, PeriocularEmailCode $emailCode): JsonResponse
     {
         $validated = $request->validate([
             'signature' => ['nullable', 'required_without:failure', 'string', 'regex:/^[0-9a-f]{128}$/'],
@@ -134,13 +134,13 @@ class PeriocularLoginController extends Controller
         [$bitErrors, $codeLength] = $this->bitErrors($validated, $credential);
 
         if (! empty($validated['failure'])) {
-            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), PeriocularFailure::detail($validated), $bitErrors, $codeLength, $scenario);
+            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), PeriocularFailure::detail($validated), $bitErrors, $codeLength, $scenario, $this->totalMs());
 
             return response()->json(['message' => 'Login periokular gagal.'], 422);
         }
 
         if (! $lockout->begin($request, LoginLockout::SIGNATURE, $user->email, $user)) {
-            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), 'locked', $bitErrors, $codeLength, $scenario);
+            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), 'locked', $bitErrors, $codeLength, $scenario, $this->totalMs());
 
             return response()->json(['message' => $lockout->message($request, LoginLockout::SIGNATURE, $user->email, $user)], 429);
         }
@@ -148,7 +148,7 @@ class PeriocularLoginController extends Controller
         $message = $challenges->message($request, PeriocularChallenge::PURPOSE_LOGIN, $pending['challenge']);
 
         if (! $verifier->verify($message, $validated['signature'], $credential->public_key)) {
-            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), 'bad_signature', $bitErrors, $codeLength, $scenario);
+            AuthLog::record($request, 'periocular', 'failed', $user, $this->elapsedMs(), 'bad_signature', $bitErrors, $codeLength, $scenario, $this->totalMs());
 
             return response()->json(['message' => 'Mata atau PIN tidak cocok.'], 422);
         }
@@ -163,12 +163,13 @@ class PeriocularLoginController extends Controller
         $labels = [...array_column($credential->helper_data['templates'] ?? [], 'label'), 'combined'];
         $template = in_array($validated['template'] ?? null, $labels, true) ? 'template:'.$validated['template'] : null;
 
-        AuthLog::record($request, 'periocular', 'success', $user, $this->elapsedMs(), PeriocularFailure::withRetries($template, $validated), $bitErrors, $codeLength, $scenario);
+        AuthLog::record($request, 'periocular', 'success', $user, $this->elapsedMs(), PeriocularFailure::withRetries($template, $validated), $bitErrors, $codeLength, $scenario, $this->totalMs(isFinished: true));
 
         $isTrusted = $devices->trustedId($request, $user) !== null;
 
-        // A picture of the eyes can be faked, so a new device also needs the authenticator app when there is one.
-        if ($user->totp_enabled && ! $isTrusted) {
+        // A picture of the eyes can be faked, so a new device needs a second proof: the emailed code, or else the
+        // authenticator app when there is one.
+        if ($user->totp_enabled && ! $isTrusted && ! $emailCode->isConfirmed($request, $user, PeriocularEmailCode::LOGIN)) {
             Session::put('totp_pending_user_id', $user->id);
             Session::put('totp_pending_trust_device', $request->boolean('trust_device'));
 
@@ -271,9 +272,25 @@ class PeriocularLoginController extends Controller
         return [(int) $validated['bit_errors'], $codeLength];
     }
 
+    /** From the start of the scan, so without typing and without waiting for the email. */
     private function elapsedMs(): ?int
     {
+        $start = Session::get('periocular_scan_started_at');
+
+        return $start ? (int) round((microtime(true) - $start) * 1000) : null;
+    }
+
+    /**
+     * From opening the page, like the other login methods. This page stays open after a failure, so the next
+     * attempt is counted from there.
+     */
+    private function totalMs(bool $isFinished = false): ?int
+    {
         $start = Session::get('auth_flow_started_at');
+
+        if (! $isFinished) {
+            Session::put('auth_flow_started_at', microtime(true));
+        }
 
         return $start ? (int) round((microtime(true) - $start) * 1000) : null;
     }

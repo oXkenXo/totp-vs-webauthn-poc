@@ -55,6 +55,19 @@ export const PERIOCULAR_CONFIG = {
         guide: { centerX: 0.5, centerY: 0.5, maxOffset: 0.16, minEyeSpan: 0.08, maxEyeSpan: 0.38 },
     },
 
+    // Shown on top of the camera during the whole scan, before the limits above refuse anything. In LFW photos
+    // 99% of the crops are brighter than 0.28 and have an imbalance below 0.30.
+    warning: {
+        minBrightness: 0.18,
+        maxBrightness: 0.82,
+        maxLightImbalance: 0.32,
+        backlight: 0.25, // the whole frame is this much brighter than the eyes
+        minEyeSpan: 0.1,
+        maxEyeSpan: 0.35,
+        intervalMs: 250, // between two checks
+        checks: 2, // this many checks in a row must agree before the warning changes, so it does not flicker
+    },
+
     // Random movement challenge + flatness check (see liveness.js). Movements are measured as how far
     // the nose tip moves from its frontal position, in eye-corner spans.
     liveness: {

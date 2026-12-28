@@ -112,7 +112,7 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   luar website, jadi `/periokular/login/options` meminta kode yang dikirim ke email akun (password hanya kalau pengirim
   email belum diatur), kecuali dari perangkat tepercaya
   (`App\Services\PeriocularDevice`: cookie terenkripsi 90 hari per akun, batal kalau daftar ulang). Sesi yang sudah masuk
-  pun hanya mendapatnya dari perangkat tepercaya atau dalam 15 menit setelah password atau mata dicek.
+  pun hanya mendapatnya dari perangkat tepercaya atau dalam 15 menit setelah password atau mata dicek (30 menit setelah kode email).
 - **Rekaman tambahan harus mata pemilik**: server menolak rekaman, termasuk yang otomatis, yang tidak membuka data akun itu. Kunci pendaftaran
   tidak lagi disimpan di browser.
 - **Keluar dari semua perangkat lain** (`App\Services\UserSessions`): tombol di Keamanan Akun, juga otomatis saat mata
@@ -130,14 +130,24 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
   Admin ditentukan lewat `ADMIN_EMAILS` (pisahkan dengan koma); **buat akunnya dulu**, baru tulis emailnya: email tidak
   diverifikasi, jadi email admin ditolak di halaman daftar. Pendaftaran dari sebelum
   aturan ini tidak pernah dibandingkan dengan akun lain, jadi persetujuannya dicabut dan pemiliknya harus daftar ulang.
-- **Mengubah cara login butuh password** (`ConfirmPasswordController`): mendaftar, mengganti, atau menghapus mata,
-  passkey, dan TOTP (juga menambah rekaman) meminta password kalau terakhir diisi lebih dari 15 menit lalu.
+- **Mendaftar mata dan menambah rekaman cukup dengan kode email** (`App\Http\Middleware\ConfirmPeriocularChange`), tanpa
+  password. Yang tidak bisa membuka emailnya memakai password (`?tanpa_email=1`). Batasannya: di laptop yang ditinggal
+  terbuka bersama emailnya, orang lain bisa mengganti mata akun itu.
+- **Mengubah cara login lain butuh password** (`ConfirmPasswordController`): menghapus mata, serta passkey dan TOTP,
+  meminta password kalau terakhir diisi lebih dari 15 menit lalu.
 - **PIN mudah ditebak ditolak** saat daftar (`pin.js`), di browser saja karena server tidak pernah menerima PIN.
 - **Kunci akun** (`App\Services\LoginLockout`): 10 password salah, 5 tanda tangan salah (PIN keliru), atau 5 kode TOTP salah mengunci
   akun 15 menit dari semua alamat IP. Begitu juga 10 pemindaian mata tanpa berhasil masuk (`too_many_scans`), dihitung server
   dari challenge yang diminta. Perangkat tepercaya dihitung terpisah, jadi pemilik tetap bisa masuk saat
   orang lain memicu kunci. Uji penyusup jadi maksimal 10 kali per akun dalam 15 menit.
-- **Login mata di perangkat baru tetap meminta kode authenticator** kalau TOTP akun itu aktif, karena gambar mata bisa dipalsukan.
+- **Kode authenticator tidak diminta setelah kode email**: email, mata, dan PIN sudah tiga bukti. Kalau pengirim email
+  belum diatur, login mata di perangkat baru tetap memintanya bila TOTP akun itu aktif (dicatat sebagai `periocular-totp`).
+- **Dua waktu di `auth_logs`**: `total_ms` dari halaman login dibuka (atau dari kegagalan sebelumnya di halaman yang sama)
+  sampai hasilnya, termasuk mengetik dan menunggu email; `duration_ms` untuk login mata hanya pemindaiannya. **Untuk
+  membandingkan metode, pakai `total_ms`.** Baris lama tidak punya `total_ms`.
+- **Peringatan saat merekam** (`captureWarning()` di `quality.js`): tulisan kuning di atas video kalau cahaya kurang, silau,
+  datang dari belakang atau satu sisi, wajah terlalu jauh atau dekat, tidak terlihat, atau lebih dari satu. Hanya saran;
+  batas yang menolak gambar ada di `PERIOCULAR_CONFIG.quality`.
 - Halaman: `/periokular/daftar` (setelah login) dan `/periokular/masuk`. Semua percobaan tercatat di `auth_logs`
   dengan metode `periocular`, termasuk alasan gagal (`not_recognized`, `liveness_failed`, `poor_capture`,
   `bad_signature`, ...). Pendaftaran yang gagal di depan kamera dicatat dengan metode `periocular-register`.

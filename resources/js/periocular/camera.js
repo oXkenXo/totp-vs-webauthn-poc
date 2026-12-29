@@ -16,6 +16,10 @@ const FOREHEAD = 10;
 const CHIN = 152;
 const NOSE_TIP = 1;
 
+// What positions and movements are measured with; shown to the user, see drawFace().
+const MEASURED_POINTS = [RIGHT_EYE_OUTER, LEFT_EYE_OUTER, FOREHEAD, CHIN, NOSE_TIP];
+const DOT_COLORS = { eyes: '#4ade80', movement: '#60a5fa' };
+
 const GUIDE_COLORS = { idle: 'rgba(255, 255, 255, 0.7)', ok: '#22c55e', bad: '#ef4444' };
 
 // Closer than this (eye-corner distance in pixels) is required for a usable crop.
@@ -149,6 +153,7 @@ export class EyeCamera {
         this.landmarker = null;
         this.lastTimestamp = 0;
         this.guideState = 'idle';
+        this.face = null; // landmarks of the last frame, drawn over the video
         this.interrupted = false;
         // Closing, leaving or hiding the page must switch the camera off at once, without relying on
         // the browser to do it. The running scan then fails in ensureActive().
@@ -235,6 +240,7 @@ export class EyeCamera {
         document.removeEventListener('visibilitychange', this.onLeave);
         this.stream?.getTracks().forEach((track) => track.stop());
         this.stream = null;
+        this.face = null;
         this.video.srcObject = null;
         this.overlay.getContext('2d').clearRect(0, 0, this.overlay.width, this.overlay.height);
         this.warningBox.hidden = true;
@@ -294,7 +300,9 @@ export class EyeCamera {
 
         if (faces !== 1) {
             this.updateWarning(faces, null, null);
-            this.drawBox(null);
+            this.face = null;
+            this.draw();
+
             return { faces, landmarks: null, blink: 0, pose: null };
         }
 
@@ -306,6 +314,8 @@ export class EyeCamera {
 
         const pose = headPose(landmarks, this.video.videoWidth, this.video.videoHeight);
         this.updateWarning(faces, landmarks, pose);
+        this.face = landmarks;
+        this.draw();
 
         return { faces, landmarks, blink, pose };
     }
@@ -333,9 +343,9 @@ export class EyeCamera {
     }
 
     /** Recolours the oval guide ('idle', 'ok' or 'bad') and redraws the overlay. */
-    showGuide(state, geometry = null) {
+    showGuide(state) {
         this.guideState = state;
-        this.drawBox(geometry);
+        this.draw();
     }
 
     /** Eye-corner geometry in video pixels, or null when the face is too far away. */
@@ -369,7 +379,6 @@ export class EyeCamera {
      */
     cropPeriocular(landmarks) {
         const geometry = this.geometry(landmarks);
-        this.drawBox(geometry);
 
         return geometry ? this.readCrop(geometry) : null;
     }
@@ -390,26 +399,63 @@ export class EyeCamera {
         return grayscale(ctx, width, height);
     }
 
-    drawBox(geometry) {
+    draw() {
         const ctx = this.overlay.getContext('2d');
         ctx.clearRect(0, 0, this.overlay.width, this.overlay.height);
         this.drawGuide(ctx);
 
-        if (!geometry) {
-            return;
+        if (this.face) {
+            this.drawFace(ctx, this.face);
+        }
+    }
+
+    /**
+     * Shows the user which data is taken: a box around the eye region with a dot on every cell whose texture
+     * becomes numbers (features.texture), and dots on the points used to measure position and movement.
+     */
+    drawFace(ctx, landmarks) {
+        const { width: w, height: h } = this.overlay;
+        const geometry = this.geometry(landmarks);
+
+        const dot = (x, y, color, radius) => {
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, 2 * Math.PI);
+            ctx.fillStyle = color;
+            ctx.fill();
+            // Visible on every skin tone and in bright light.
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+            ctx.lineWidth = radius / 3;
+            ctx.stroke();
+        };
+
+        if (geometry) {
+            const { width, height, spanFactor } = PERIOCULAR_CONFIG.crop;
+            const { cellsX, cellsY } = PERIOCULAR_CONFIG.features.texture;
+            const boxW = spanFactor * geometry.distance;
+            const boxH = (boxW * height) / width;
+            const cell = boxW / cellsX;
+
+            ctx.save();
+            ctx.translate(geometry.cx, geometry.cy);
+            ctx.rotate(geometry.angle);
+            ctx.strokeStyle = DOT_COLORS.eyes;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(-boxW / 2, -boxH / 2, boxW, boxH);
+
+            for (let row = 0; row < cellsY; row++) {
+                for (let column = 0; column < cellsX; column++) {
+                    dot(((column + 0.5) / cellsX - 0.5) * boxW, ((row + 0.5) / cellsY - 0.5) * boxH, DOT_COLORS.eyes, cell * 0.14);
+                }
+            }
+
+            ctx.restore();
         }
 
-        const { width, height, spanFactor } = PERIOCULAR_CONFIG.crop;
-        const halfW = (spanFactor * geometry.distance) / 2;
-        const halfH = (halfW * height) / width;
+        const radius = Math.max(4, Math.min(w, h) * 0.009);
 
-        ctx.save();
-        ctx.translate(geometry.cx, geometry.cy);
-        ctx.rotate(geometry.angle);
-        ctx.strokeStyle = '#22c55e';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(-halfW, -halfH, halfW * 2, halfH * 2);
-        ctx.restore();
+        for (const index of MEASURED_POINTS) {
+            dot(landmarks[index].x * w, landmarks[index].y * h, DOT_COLORS.movement, radius);
+        }
     }
 
     /** Face-shaped oval sized for the middle of the allowed eye-span range. */
@@ -770,7 +816,7 @@ export async function captureEyeCrops(camera, count, onProgress, onHint = () => 
         } else if (motion > quality.maxMotion) {
             reject('moving', 'Tahan posisi sebentar, jangan bergerak.');
         } else {
-            camera.guideState = 'ok';
+            camera.showGuide('ok');
             const crop = camera.cropPeriocular(landmarks);
             const brightness = crop ? meanBrightness(crop) : null;
             const imbalance = crop ? lightImbalance(crop, cropW, cropH) : null;

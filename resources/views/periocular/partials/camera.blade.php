@@ -15,6 +15,18 @@
     <p id="periocular-warning" role="status" hidden
         class="absolute inset-x-2 bottom-2 rounded-md bg-amber-300 px-3 py-2 text-center text-sm font-semibold text-amber-950 shadow sm:text-base"></p>
 </div>
+{{-- Must describe what drawFace() in camera.js draws. --}}
+<ul class="mt-3 space-y-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs leading-relaxed text-gray-700">
+    <li class="flex gap-2">
+        <span class="mt-1 size-2.5 shrink-0 rounded-full bg-green-400 ring-1 ring-black/50" aria-hidden="true"></span>
+        <span><strong>Titik hijau: data yang diambil.</strong> Pola kulit, alis, dan kelopak di sekitar tiap titik diubah menjadi angka.</span>
+    </li>
+    <li class="flex gap-2">
+        <span class="mt-1 size-2.5 shrink-0 rounded-full bg-blue-400 ring-1 ring-black/50" aria-hidden="true"></span>
+        <span><strong>Titik biru: patokan gerakan.</strong> Hanya untuk memeriksa posisi dan gerakan kepala, bukan untuk mengenali kamu.</span>
+    </li>
+    <li>Gambar dari kamera tidak pernah dikirim ke server.</li>
+</ul>
 <p class="mt-2 text-xs leading-relaxed text-gray-600">
     Masukkan wajah ke dalam oval: <span class="font-medium text-green-700">hijau</span> = posisi pas &amp; merekam,
     <span class="font-medium text-red-700">merah</span> = ikuti petunjuk di atas kamera.

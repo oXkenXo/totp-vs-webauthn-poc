@@ -147,6 +147,8 @@ Metode keempat: login dengan area sekitar mata lewat **webcam RGB biasa** (tanpa
 - **Dua waktu di `auth_logs`**: `total_ms` dari halaman login dibuka (atau dari kegagalan sebelumnya di halaman yang sama)
   sampai hasilnya, termasuk mengetik dan menunggu email; `duration_ms` untuk login mata hanya pemindaiannya. **Untuk
   membandingkan metode, pakai `total_ms`.** Baris lama tidak punya `total_ms`.
+- **Titik di atas video menunjukkan data yang diambil** (`drawFace()` di `camera.js`): titik hijau ada di tengah tiap bagian
+  area mata yang polanya dihitung (`features.texture`, 8 x 4), titik biru di patokan posisi dan gerakan kepala.
 - **Peringatan saat merekam** (`captureWarning()` di `quality.js`): tulisan kuning di atas video kalau cahaya kurang, silau,
   datang dari belakang atau satu sisi, wajah terlalu jauh atau dekat, tidak terlihat, atau lebih dari satu. Saat login hanya
   saran; batas yang menolak gambar ada di `PERIOCULAR_CONFIG.quality`. **Saat mendaftar dan menambah rekaman, cahayanya harus
